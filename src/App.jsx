@@ -259,7 +259,10 @@ function spawnTurret(game) {
 
 function spawnBoss(game) {
   const stage = game.stage;
-  const hp = 30 + (stage - 1) * 15;
+
+  // Boss health reduced by 50%.
+  // Stage 1: 15 | Stage 2: 23 | Stage 3: 30 | Stage 4: 38
+  const hp = Math.ceil((30 + (stage - 1) * 15) / 2);
 
   game.boss = {
     x: W + 120,
@@ -835,7 +838,6 @@ export default function App() {
   const gameRef = useRef(null);
   const startingRef = useRef(false);
 
-  // Keyboard movement state.
   const keysRef = useRef({
     forward: false,
     backward: false,
@@ -873,7 +875,6 @@ export default function App() {
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardError, setLeaderboardError] = useState("");
 
-  // Fullscreen state tracking
   useEffect(() => {
     const onFullscreenChange = () => {
       setIsFullscreen(
@@ -888,7 +889,6 @@ export default function App() {
     };
   }, []);
 
-  // Fullscreen toggle
   const toggleFullscreen = useCallback(async () => {
     const element = gameShellRef.current;
 
@@ -1123,7 +1123,6 @@ export default function App() {
     setScore(finalScore);
     setStatus("over");
 
-    // Stop any held movement keys after the run ends.
     keysRef.current.forward = false;
     keysRef.current.backward = false;
 
@@ -1283,15 +1282,16 @@ export default function App() {
     });
   }, [status]);
 
-  // Keyboard controls: A/D movement, Space/W/Up jump, F/Enter shoot.
+  // D = move right/forward. A = move left/backward.
+  // Space/W/Up = jump. F/Enter = shoot.
   useEffect(() => {
     const onKeyDown = (event) => {
-      if (event.code === "KeyA") {
+      if (event.code === "KeyD") {
         event.preventDefault();
         keysRef.current.forward = true;
       }
 
-      if (event.code === "KeyD") {
+      if (event.code === "KeyA") {
         event.preventDefault();
         keysRef.current.backward = true;
       }
@@ -1308,11 +1308,11 @@ export default function App() {
     };
 
     const onKeyUp = (event) => {
-      if (event.code === "KeyA") {
+      if (event.code === "KeyD") {
         keysRef.current.forward = false;
       }
 
-      if (event.code === "KeyD") {
+      if (event.code === "KeyA") {
         keysRef.current.backward = false;
       }
     };
@@ -1395,6 +1395,7 @@ export default function App() {
         const player = game.player;
 
         // Player horizontal movement.
+        // D moves right; A moves left.
         if (keysRef.current.forward) {
           player.x += PLAYER_MOVE_SPEED * delta;
         }
@@ -1403,7 +1404,6 @@ export default function App() {
           player.x -= PLAYER_MOVE_SPEED * delta;
         }
 
-        // Keep player inside the canvas.
         player.x = Math.max(
           0,
           Math.min(W - PLAYER_W, player.x)
@@ -2249,7 +2249,7 @@ export default function App() {
 
         <div className="controls">
           <div className="control-hint">
-            <strong>A / D</strong>
+            <strong>A LEFT / D RIGHT</strong>
             <span>MOVE</span>
           </div>
 
