@@ -278,8 +278,12 @@ function spawnBoss(game) {
     maxHp: hp,
     stage,
     reward: 1000 + stage * 500,
-    fireTimer: 70,
-    fireRate: Math.max(28, 75 - stage * 8),
+
+    // Delay the first boss attack.
+    fireTimer: 100,
+
+    // Increase the interval between boss volleys.
+    fireRate: Math.max(45, 110 - stage * 8),
 
     // Boss bullet speed reduced by 30%.
     bulletSpeed: (4.5 + stage * 0.6) * 2 * 0.7,
@@ -841,7 +845,6 @@ export default function App() {
   const gameRef = useRef(null);
   const startingRef = useRef(false);
 
-  // Fullscreen
   const gameShellRef = useRef(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
