@@ -24,8 +24,7 @@ const PLAYER_H = 44;
 const GROUND_Y = H - 42;
 
 const BASE_CHAIN_ID = "0x2105";
-const CONTRACT_ADDRESS =
-  "0xeA369f02039412D0178EB21f048FAadf0Df5C514";
+const CONTRACT_ADDRESS = "0xeA369f02039412D0178EB21f048FAadf0Df5C514";
 
 const CONTRACT_ABI = [
   "function checkIn() external",
@@ -40,7 +39,6 @@ const FIRE_COOLDOWN = 260;
 
 function getWalletProviders() {
   if (typeof window === "undefined" || !window.ethereum) return [];
-
   const injected = window.ethereum;
   const providers = injected.providers || [injected];
 
@@ -69,12 +67,8 @@ function getErrorMessage(error) {
     return "Transaction was rejected in your wallet.";
   }
 
-  return (
-    error?.shortMessage ||
-    error?.reason ||
-    error?.message ||
-    "Something went wrong."
-  );
+  return error?.shortMessage || error?.reason || error?.message ||
+    "Something went wrong.";
 }
 
 function getGameSpeed(score) {
@@ -123,6 +117,12 @@ function createGame() {
     coinSpawn: 45,
     powerupSpawn: 650,
     turretSpawn: 360,
+
+    stage: 1,
+    boss: null,
+    nextBossScore: 1000,
+    bossWarning: false,
+    bossWarningTimer: 0,
 
     lastShot: 0,
     lastTime: 0,
@@ -185,15 +185,10 @@ function spawnObstacle(game) {
     });
   }
 
-  if (
-    type === "drone" ||
-    type === "armoredDrone" ||
-    type === "hunter"
-  ) {
-    const height =
-      type === "hunter"
-        ? 95 + Math.random() * 130
-        : 125 + Math.random() * 85;
+  if (["drone", "armoredDrone", "hunter"].includes(type)) {
+    const height = type === "hunter"
+      ? 95 + Math.random() * 130
+      : 125 + Math.random() * 85;
 
     game.obstacles.push({
       type,
@@ -203,22 +198,14 @@ function spawnObstacle(game) {
       w: type === "armoredDrone" ? 50 : 44,
       h: 30,
       phase: Math.random() * 6,
-      hp:
-        type === "armoredDrone"
-          ? 3
-          : type === "hunter"
-          ? 2
-          : 1,
+      hp: type === "armoredDrone" ? 3 : type === "hunter" ? 2 : 1,
       speedFactor: type === "armoredDrone" ? 1.4 : 1.2,
     });
   }
 
   const difficulty = getDifficulty(score);
 
-  game.spawn = Math.max(
-    33,
-    90 - difficulty * 48 + Math.random() * 25
-  );
+  game.spawn = Math.max(33, 90 - difficulty * 48 + Math.random() * 25);
 
   if (score >= 1000 && Math.random() < 0.28) {
     game.obstacles.push({
@@ -236,51 +223,24 @@ function spawnObstacle(game) {
 
 function getTurretStats(score) {
   if (score < 500) {
-    return {
-      hp: 5,
-      reward: 250,
-      fireRate: 105,
-      bulletSpeed: 4.2,
-    };
+    return { hp: 5, reward: 250, fireRate: 105, bulletSpeed: 4.2 };
   }
-
   if (score < 1000) {
-    return {
-      hp: 10,
-      reward: 500,
-      fireRate: 85,
-      bulletSpeed: 4.8,
-    };
+    return { hp: 10, reward: 500, fireRate: 85, bulletSpeed: 4.8 };
   }
-
   if (score < 1600) {
-    return {
-      hp: 15,
-      reward: 750,
-      fireRate: 68,
-      bulletSpeed: 5.4,
-    };
+    return { hp: 15, reward: 750, fireRate: 68, bulletSpeed: 5.4 };
   }
-
-  return {
-    hp: 20,
-    reward: 1000,
-    fireRate: 52,
-    bulletSpeed: 6,
-  };
+  return { hp: 20, reward: 1000, fireRate: 52, bulletSpeed: 6 };
 }
 
 function spawnTurret(game) {
   const active = game.turrets.filter((turret) => !turret.dead);
+  const maxTurrets = game.score < 800 ? 1 : game.score < 1800 ? 2 : 3;
 
-  const maxTurrets =
-    game.score < 800 ? 1 :
-    game.score < 1800 ? 2 : 3;
-
-  if (active.length >= maxTurrets) return;
+  if (active.length >= maxTurrets || game.boss) return;
 
   const stats = getTurretStats(game.score);
-
   const targetX = W - 135 - active.length * 72;
   const y = GROUND_Y - 95 - Math.random() * 130;
 
@@ -288,8 +248,8 @@ function spawnTurret(game) {
     x: W + 70,
     targetX,
     y,
-    w: 48,
-    h: 48,
+    w: 58,
+    h: 62,
     hp: stats.hp,
     maxHp: stats.hp,
     reward: stats.reward,
@@ -297,7 +257,41 @@ function spawnTurret(game) {
     fireTimer: 55 + Math.random() * 45,
     bulletSpeed: stats.bulletSpeed,
     dead: false,
+    phase: Math.random() * 6,
   });
+}
+
+// ---------------- BOSS SYSTEM ----------------
+
+function spawnBoss(game) {
+  const stage = game.stage;
+  const hp = 30 + (stage - 1) * 15;
+
+  game.boss = {
+    x: W + 120,
+    targetX: W - 165,
+    y: 100,
+    baseY: 100,
+    w: 110,
+    h: 115,
+    hp,
+    maxHp: hp,
+    stage,
+    reward: 1000 + stage * 500,
+    fireTimer: 70,
+    fireRate: Math.max(28, 75 - stage * 8),
+    bulletSpeed: 4.5 + stage * 0.6,
+    phase: 0,
+    dead: false,
+    attackMode: 0,
+  };
+
+  game.turrets.forEach((turret) => {
+    turret.dead = true;
+  });
+  game.turrets = [];
+  game.bossWarning = true;
+  game.bossWarningTimer = 150;
 }
 
 function spawnCoin(game) {
@@ -467,7 +461,6 @@ function drawMine(ctx, o) {
   ctx.beginPath();
   ctx.arc(0, 0, 5, 0, Math.PI * 2);
   ctx.fill();
-
   ctx.restore();
 }
 
@@ -524,7 +517,6 @@ function drawLaser(ctx, o) {
 
   ctx.fillStyle = "#ffd8e1";
   ctx.fillRect(o.x, o.y + 3, o.w, 3);
-
   ctx.restore();
 }
 
@@ -537,24 +529,10 @@ function drawDrone(ctx, o) {
   ctx.translate(o.x, o.y + bob);
 
   ctx.shadowBlur = 18;
-  ctx.shadowColor = hunter
-    ? "#ff315d"
-    : armored
-    ? "#ff9c52"
-    : "#bd55ff";
+  ctx.shadowColor = hunter ? "#ff315d" : armored ? "#ff9c52" : "#bd55ff";
 
-  ctx.fillStyle = hunter
-    ? "#9f2445"
-    : armored
-    ? "#9b3b20"
-    : "#6331a5";
-
-  ctx.strokeStyle = hunter
-    ? "#ff8aa5"
-    : armored
-    ? "#ffb36b"
-    : "#d39aff";
-
+  ctx.fillStyle = hunter ? "#9f2445" : armored ? "#9b3b20" : "#6331a5";
+  ctx.strokeStyle = hunter ? "#ff8aa5" : armored ? "#ffb36b" : "#d39aff";
   ctx.lineWidth = 2;
 
   ctx.beginPath();
@@ -583,68 +561,195 @@ function drawDrone(ctx, o) {
   ctx.restore();
 }
 
+// Heavy, ugly armored robot turret
 function drawTurret(ctx, turret) {
   if (turret.dead) return;
 
+  const x = turret.x;
+  const y = turret.y;
+  const bob = Math.sin(turret.phase) * 2;
+  const hp = Math.max(0, turret.hp / turret.maxHp);
+
   ctx.save();
 
-  const cx = turret.x + turret.w / 2;
-  const cy = turret.y + turret.h / 2;
-
-  ctx.shadowBlur = 20;
-  ctx.shadowColor = "#ff315d";
-
-  ctx.fillStyle = "#681d38";
-  ctx.strokeStyle = "#ff587e";
+  // Legs
+  ctx.fillStyle = "#342c38";
+  ctx.strokeStyle = "#8b7788";
   ctx.lineWidth = 2;
+  ctx.fillRect(x + 10, y + 48 + bob, 14, 14);
+  ctx.strokeRect(x + 10, y + 48 + bob, 14, 14);
+  ctx.fillRect(x + 35, y + 48 + bob, 14, 14);
+  ctx.strokeRect(x + 35, y + 48 + bob, 14, 14);
+
+  // Feet
+  ctx.fillStyle = "#63515d";
+  ctx.fillRect(x + 5, y + 58 + bob, 22, 5);
+  ctx.fillRect(x + 32, y + 58 + bob, 22, 5);
+
+  // Main body
+  ctx.shadowBlur = 18;
+  ctx.shadowColor = "#ff315d";
+  ctx.fillStyle = "#493541";
+  ctx.strokeStyle = "#a77a89";
+  ctx.lineWidth = 3;
 
   ctx.beginPath();
-  ctx.roundRect(turret.x, turret.y, turret.w, turret.h, 9);
+  ctx.roundRect(x + 5, y + 19 + bob, 48, 34, 5);
   ctx.fill();
   ctx.stroke();
 
-  // Barrel points toward the player
-  ctx.fillStyle = "#ff7894";
-  ctx.fillRect(turret.x - 12, cy - 5, 20, 10);
+  // Shoulder armor
+  ctx.fillStyle = "#75606b";
+  ctx.fillRect(x, y + 22 + bob, 13, 19);
+  ctx.fillRect(x + 45, y + 22 + bob, 13, 19);
 
-  ctx.shadowBlur = 15;
+  // Head
+  ctx.fillStyle = "#65515b";
+  ctx.strokeStyle = "#c18a9a";
+  ctx.beginPath();
+  ctx.roundRect(x + 10, y + 1 + bob, 39, 25, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Eyes
+  ctx.shadowBlur = 13;
+  ctx.shadowColor = "#ff174f";
+  ctx.fillStyle = "#ff174f";
+  ctx.fillRect(x + 16, y + 10 + bob, 9, 5);
+  ctx.fillRect(x + 34, y + 10 + bob, 9, 5);
+
+  // Mouth
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#1c1118";
+  ctx.fillRect(x + 22, y + 19 + bob, 16, 3);
+
+  // Cannon pointing left
+  ctx.fillStyle = "#c0a3ae";
+  ctx.fillRect(x - 15, y + 31 + bob, 26, 10);
+  ctx.fillStyle = "#ff315d";
+  ctx.fillRect(x - 17, y + 33 + bob, 5, 6);
+
+  // Chest core
+  ctx.shadowBlur = 12;
   ctx.shadowColor = "#ff315d";
   ctx.fillStyle = "#ff315d";
-
   ctx.beginPath();
-  ctx.arc(cx + 5, cy, 9, 0, Math.PI * 2);
+  ctx.arc(x + 29, y + 39 + bob, 5, 0, Math.PI * 2);
   ctx.fill();
 
   // Health bar
-  const barWidth = 56;
-  const hpPercent = Math.max(0, turret.hp / turret.maxHp);
-
   ctx.shadowBlur = 0;
-  ctx.fillStyle = "rgba(0,0,0,.7)";
-  ctx.fillRect(cx - barWidth / 2, turret.y - 16, barWidth, 7);
-
-  ctx.fillStyle =
-    hpPercent > 0.5
-      ? "#42e8ff"
-      : hpPercent > 0.25
-      ? "#ffbd4a"
-      : "#ff315d";
-
-  ctx.fillRect(
-    cx - barWidth / 2,
-    turret.y - 16,
-    barWidth * hpPercent,
-    7
-  );
+  ctx.fillStyle = "#080d19";
+  ctx.fillRect(x + 2, y - 13, 54, 6);
+  ctx.fillStyle = hp > 0.5 ? "#42e8ff" : hp > 0.25 ? "#ffbd4a" : "#ff315d";
+  ctx.fillRect(x + 2, y - 13, 54 * hp, 6);
 
   ctx.fillStyle = "#fff";
-  ctx.font = "bold 10px Arial";
+  ctx.font = "bold 9px Arial";
   ctx.textAlign = "center";
-  ctx.fillText(
-    `${turret.hp}/${turret.maxHp}`,
-    cx,
-    turret.y - 21
-  );
+  ctx.fillText(`${turret.hp}/${turret.maxHp}`, x + 29, y - 17);
+
+  ctx.restore();
+}
+
+function drawBoss(ctx, boss) {
+  if (!boss || boss.dead) return;
+
+  const x = boss.x;
+  const y = boss.y;
+  const hp = Math.max(0, boss.hp / boss.maxHp);
+  const pulse = Math.sin(boss.phase * 0.12) * 3;
+
+  ctx.save();
+
+  // Massive legs
+  ctx.fillStyle = "#30202b";
+  ctx.strokeStyle = "#ff758f";
+  ctx.lineWidth = 3;
+  ctx.fillRect(x + 25, y + 94, 23, 20);
+  ctx.strokeRect(x + 25, y + 94, 23, 20);
+  ctx.fillRect(x + 66, y + 94, 23, 20);
+  ctx.strokeRect(x + 66, y + 94, 23, 20);
+
+  // Body
+  ctx.shadowBlur = 25;
+  ctx.shadowColor = "#ff174f";
+  ctx.fillStyle = "#34202b";
+  ctx.strokeStyle = "#ff426f";
+  ctx.lineWidth = 3;
+
+  ctx.beginPath();
+  ctx.roundRect(x + 13, y + 24, 84, 78, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  // Head
+  ctx.fillStyle = "#59404a";
+  ctx.strokeStyle = "#ff758f";
+
+  ctx.beginPath();
+  ctx.roundRect(x + 20, y, 65, 43, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Horns
+  ctx.fillStyle = "#8b5260";
+  ctx.beginPath();
+  ctx.moveTo(x + 25, y + 8);
+  ctx.lineTo(x + 8, y - 10);
+  ctx.lineTo(x + 35, y + 10);
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(x + 80, y + 8);
+  ctx.lineTo(x + 98, y - 10);
+  ctx.lineTo(x + 72, y + 10);
+  ctx.fill();
+
+  // Eyes
+  ctx.fillStyle = "#ff174f";
+  ctx.shadowBlur = 18;
+  ctx.shadowColor = "#ff174f";
+  ctx.fillRect(x + 31, y + 16, 15, 7);
+  ctx.fillRect(x + 59, y + 16, 15, 7);
+
+  // Mouth
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#160c12";
+  ctx.fillRect(x + 39, y + 31, 29, 5);
+
+  // Chest core
+  ctx.fillStyle = "#ff315d";
+  ctx.shadowBlur = 18;
+  ctx.shadowColor = "#ff315d";
+  ctx.beginPath();
+  ctx.arc(x + 53, y + 64, 13 + pulse, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Arms and cannon
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#65414c";
+  ctx.strokeStyle = "#ff758f";
+  ctx.fillRect(x, y + 40, 18, 42);
+  ctx.strokeRect(x, y + 40, 18, 42);
+  ctx.fillRect(x + 92, y + 40, 18, 42);
+  ctx.strokeRect(x + 92, y + 40, 18, 42);
+
+  ctx.fillStyle = "#ff315d";
+  ctx.fillRect(x - 15, y + 53, 27, 13);
+
+  // Health bar
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#080d19";
+  ctx.fillRect(x + 10, y - 27, 90, 9);
+
+  ctx.fillStyle = hp > 0.5 ? "#42e8ff" : hp > 0.25 ? "#ffbd4a" : "#ff315d";
+  ctx.fillRect(x + 10, y - 27, 90 * hp, 9);
+
+  ctx.textAlign = "center";
+  ctx.font = "bold 12px system-ui";
+  ctx.fillStyle = "#fff";
+  ctx.fillText(`BOSS · STAGE ${boss.stage}`, x + 55, y - 34);
 
   ctx.restore();
 }
@@ -673,7 +778,6 @@ function drawCoin(ctx, coin) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("B", 0, 1);
-
   ctx.restore();
 }
 
@@ -681,8 +785,7 @@ function drawPowerUp(ctx, powerup) {
   if (powerup.taken) return;
 
   const bob = Math.sin(powerup.phase) * 4;
-  const color =
-    powerup.type === "shield" ? "#42e8ff" : "#b66cff";
+  const color = powerup.type === "shield" ? "#42e8ff" : "#b66cff";
 
   ctx.save();
   ctx.translate(powerup.x, powerup.y + bob);
@@ -704,7 +807,6 @@ function drawPowerUp(ctx, powerup) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(powerup.type === "shield" ? "S" : "M", 0, 1);
-
   ctx.restore();
 }
 
@@ -840,10 +942,9 @@ export default function App() {
         setCheckInInfo({
           canCheckIn: Boolean(allowed),
           lastCheckIn: lastTimestamp,
-          nextCheckInAt:
-            lastTimestamp > 0
-              ? (lastTimestamp + intervalSeconds) * 1000
-              : 0,
+          nextCheckInAt: lastTimestamp > 0
+            ? (lastTimestamp + intervalSeconds) * 1000
+            : 0,
         });
 
         setWalletError("");
@@ -876,12 +977,9 @@ export default function App() {
 
     const onChainChanged = (chainId) => {
       setCheckInInfo(null);
-
-      if (chainId !== BASE_CHAIN_ID) {
-        setWalletError("Please switch to Base Mainnet.");
-      } else {
-        setWalletError("");
-      }
+      setWalletError(
+        chainId !== BASE_CHAIN_ID ? "Please switch to Base Mainnet." : ""
+      );
     };
 
     walletProvider.on?.("accountsChanged", onAccountsChanged);
@@ -929,19 +1027,17 @@ export default function App() {
           if (switchError.code === 4902) {
             await selected.provider.request({
               method: "wallet_addEthereumChain",
-              params: [
-                {
-                  chainId: BASE_CHAIN_ID,
-                  chainName: "Base",
-                  nativeCurrency: {
-                    name: "Ether",
-                    symbol: "ETH",
-                    decimals: 18,
-                  },
-                  rpcUrls: ["https://mainnet.base.org"],
-                  blockExplorerUrls: ["https://basescan.org"],
+              params: [{
+                chainId: BASE_CHAIN_ID,
+                chainName: "Base",
+                nativeCurrency: {
+                  name: "Ether",
+                  symbol: "ETH",
+                  decimals: 18,
                 },
-              ],
+                rpcUrls: ["https://mainnet.base.org"],
+                blockExplorerUrls: ["https://basescan.org"],
+              }],
             });
           } else {
             throw switchError;
@@ -1032,13 +1128,8 @@ export default function App() {
     try {
       const response = await fetch("/api/leaderboard", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          wallet,
-          score: finalScore,
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wallet, score: finalScore }),
       });
 
       const data = await response.json();
@@ -1112,13 +1203,11 @@ export default function App() {
         }
 
         setCheckInMessage("Daily check-in confirmed on Base!");
-
         await refreshCheckInStatus(wallet, walletProvider);
       } else {
         setCheckInMessage(
           "Daily check-in already active. Starting game..."
         );
-
         await refreshCheckInStatus(wallet, walletProvider);
       }
 
@@ -1126,9 +1215,7 @@ export default function App() {
     } catch (error) {
       console.error(error);
       setWalletError(getErrorMessage(error));
-      setCheckInMessage(
-        "Game not started. Check-in was not completed."
-      );
+      setCheckInMessage("Game not started. Check-in was not completed.");
     } finally {
       startingRef.current = false;
       setStarting(false);
@@ -1149,13 +1236,10 @@ export default function App() {
     }
 
     const game = gameRef.current;
-
     if (!game || game.ended || status !== "playing") return;
 
     if (game.player.jumps < 2) {
-      game.player.vy =
-        game.player.jumps === 0 ? -12.5 : -11.5;
-
+      game.player.vy = game.player.jumps === 0 ? -12.5 : -11.5;
       game.player.grounded = false;
       game.player.jumps += 1;
     }
@@ -1166,11 +1250,9 @@ export default function App() {
     if (event) event.preventDefault();
 
     const game = gameRef.current;
-
     if (!game || game.ended || status !== "playing") return;
 
     const currentTime = performance.now();
-
     if (currentTime - game.lastShot < FIRE_COOLDOWN) return;
 
     game.lastShot = currentTime;
@@ -1200,22 +1282,18 @@ export default function App() {
     };
 
     window.addEventListener("keydown", onKey);
-
     return () => window.removeEventListener("keydown", onKey);
   }, [jump, shoot]);
 
-  // Prevent right-click menu on canvas
+  // Prevent right-click menu
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     const preventMenu = (event) => event.preventDefault();
-
     canvas.addEventListener("contextmenu", preventMenu);
 
-    return () => {
-      canvas.removeEventListener("contextmenu", preventMenu);
-    };
+    return () => canvas.removeEventListener("contextmenu", preventMenu);
   }, []);
 
   // ---------------- GAME ENGINE ----------------
@@ -1233,7 +1311,6 @@ export default function App() {
       ctx.textAlign = "center";
       ctx.fillStyle = "#fff";
       ctx.font = "800 34px system-ui";
-
       ctx.fillText(
         status === "over" ? "RUN OVER" : "READY TO RUSH?",
         W / 2,
@@ -1242,11 +1319,10 @@ export default function App() {
 
       ctx.fillStyle = "#a9c8f5";
       ctx.font = "16px system-ui";
-
       ctx.fillText(
         status === "over"
-          ? "Collect Base tokens and destroy enemy turrets"
-          : "Jump for Base tokens. Shoot the enemy machines.",
+          ? "Collect Base tokens. Defeat the bosses."
+          : "Jump, shoot and defeat the machines.",
         W / 2,
         204
       );
@@ -1285,7 +1361,7 @@ export default function App() {
           player.shield = false;
         }
 
-        // Spawn existing obstacles
+        // Spawn obstacles
         game.spawn -= delta;
 
         if (game.spawn <= 0) {
@@ -1305,19 +1381,16 @@ export default function App() {
           spawnPowerUp(game);
         }
 
-        // Spawn new shooting turrets
+        // Turrets stop spawning while boss is active
         game.turretSpawn -= delta;
 
-        if (game.turretSpawn <= 0) {
+        if (game.turretSpawn <= 0 && !game.boss) {
           spawnTurret(game);
-
           const difficulty = getDifficulty(game.score);
-
-          game.turretSpawn =
-            460 - difficulty * 190 + Math.random() * 90;
+          game.turretSpawn = 460 - difficulty * 190 + Math.random() * 90;
         }
 
-        // Move existing enemies
+        // Existing enemies movement
         game.obstacles.forEach((o) => {
           o.x -= speed * (o.speedFactor || 1);
 
@@ -1325,20 +1398,12 @@ export default function App() {
             o.rotation += 0.055 * delta;
           }
 
-          if (
-            o.type === "drone" ||
-            o.type === "armoredDrone" ||
-            o.type === "hunter"
-          ) {
+          if (["drone", "armoredDrone", "hunter"].includes(o.type)) {
             o.phase += 0.055 * delta;
             o.y = o.baseY + Math.sin(o.phase) * 9;
           }
 
-          if (
-            o.type === "bot" ||
-            o.type === "fastbot" ||
-            o.type === "laser"
-          ) {
+          if (["bot", "fastbot", "laser"].includes(o.type)) {
             o.phase += 0.07 * delta;
           }
         });
@@ -1358,7 +1423,8 @@ export default function App() {
         game.turrets.forEach((turret) => {
           if (turret.dead) return;
 
-          // Enter from the right and hold position
+          turret.phase += 0.06 * delta;
+
           if (turret.x > turret.targetX) {
             turret.x -= Math.min(
               turret.x - turret.targetX,
@@ -1368,11 +1434,8 @@ export default function App() {
 
           turret.fireTimer -= delta;
 
-          if (
-            turret.fireTimer <= 0 &&
-            turret.x <= turret.targetX + 2
-          ) {
-            const startX = turret.x + 5;
+          if (turret.fireTimer <= 0 && turret.x <= turret.targetX + 2) {
+            const startX = turret.x - 12;
             const startY = turret.y + turret.h / 2;
 
             const targetX = player.x + PLAYER_W / 2;
@@ -1396,6 +1459,47 @@ export default function App() {
           }
         });
 
+        // Boss appearance when score threshold is reached
+        if (!game.boss && game.score >= game.nextBossScore) {
+          spawnBoss(game);
+        }
+
+        // Boss movement and attack
+        if (game.boss && !game.boss.dead) {
+          const boss = game.boss;
+
+          boss.phase += delta;
+
+          if (boss.x > boss.targetX) {
+            boss.x -= Math.min(
+              boss.x - boss.targetX,
+              2.2 * delta
+            );
+          }
+
+          boss.y = boss.baseY + Math.sin(boss.phase * 0.035) * 35;
+          boss.fireTimer -= delta;
+
+          if (boss.fireTimer <= 0 && boss.x <= boss.targetX + 2) {
+            const centerY = boss.y + boss.h / 2;
+
+            // Boss fires a spread of three bullets
+            [-0.28, 0, 0.28].forEach((angle) => {
+              game.enemyBullets.push({
+                x: boss.x,
+                y: centerY,
+                w: 13,
+                h: 13,
+                vx: -boss.bulletSpeed,
+                vy: angle * boss.bulletSpeed,
+                hit: false,
+              });
+            });
+
+            boss.fireTimer = boss.fireRate;
+          }
+        }
+
         // Move player bullets
         game.bullets.forEach((bullet) => {
           bullet.x += bullet.speed * delta;
@@ -1407,40 +1511,60 @@ export default function App() {
           bullet.y += bullet.vy * delta;
         });
 
-        // Player bullets hit existing enemies
+        // Player bullets destroy enemy bullets
+        for (const bullet of game.bullets) {
+          if (bullet.hit) continue;
+
+          for (const enemyBullet of game.enemyBullets) {
+            if (enemyBullet.hit) continue;
+
+            if (overlaps(
+              { x: bullet.x, y: bullet.y, w: bullet.w, h: bullet.h },
+              {
+                x: enemyBullet.x,
+                y: enemyBullet.y,
+                w: enemyBullet.w,
+                h: enemyBullet.h,
+              }
+            )) {
+              bullet.hit = true;
+              enemyBullet.hit = true;
+
+              for (let i = 0; i < 5; i++) {
+                game.particles.push({
+                  x: enemyBullet.x,
+                  y: enemyBullet.y,
+                  vx: (Math.random() - 0.5) * 5,
+                  vy: (Math.random() - 0.5) * 5,
+                  life: 20,
+                });
+              }
+
+              break;
+            }
+          }
+        }
+
+        // Player bullets hit moving enemies
         for (const bullet of game.bullets) {
           if (bullet.hit) continue;
 
           for (const enemy of game.obstacles) {
-            if (
-              ![
-                "bot",
-                "fastbot",
-                "drone",
-                "armoredDrone",
-                "hunter",
-              ].includes(enemy.type)
-            ) {
+            if (!["bot", "fastbot", "drone", "armoredDrone", "hunter"].includes(enemy.type)) {
               continue;
             }
 
             if (enemy.x < 0 || enemy.w <= 0) continue;
 
-            const bulletBox = {
-              x: bullet.x,
-              y: bullet.y,
-              w: bullet.w,
-              h: bullet.h,
-            };
-
-            const enemyBox = {
-              x: enemy.x + 3,
-              y: enemy.y + 3,
-              w: enemy.w - 6,
-              h: enemy.h - 6,
-            };
-
-            if (overlaps(bulletBox, enemyBox)) {
+            if (overlaps(
+              { x: bullet.x, y: bullet.y, w: bullet.w, h: bullet.h },
+              {
+                x: enemy.x + 3,
+                y: enemy.y + 3,
+                w: enemy.w - 6,
+                h: enemy.h - 6,
+              }
+            )) {
               bullet.hit = true;
               enemy.hp -= 1;
 
@@ -1454,28 +1578,17 @@ export default function App() {
           }
         }
 
-        // Player bullets hit turrets
+        // Player bullets hit robot turrets
         for (const bullet of game.bullets) {
           if (bullet.hit) continue;
 
           for (const turret of game.turrets) {
             if (turret.dead) continue;
 
-            const bulletBox = {
-              x: bullet.x,
-              y: bullet.y,
-              w: bullet.w,
-              h: bullet.h,
-            };
-
-            const turretBox = {
-              x: turret.x,
-              y: turret.y,
-              w: turret.w,
-              h: turret.h,
-            };
-
-            if (overlaps(bulletBox, turretBox)) {
+            if (overlaps(
+              { x: bullet.x, y: bullet.y, w: bullet.w, h: bullet.h },
+              { x: turret.x - 15, y: turret.y, w: turret.w + 15, h: turret.h }
+            )) {
               bullet.hit = true;
               turret.hp -= 1;
 
@@ -1499,11 +1612,58 @@ export default function App() {
           }
         }
 
+        // Player bullets hit boss
+        if (game.boss && !game.boss.dead) {
+          for (const bullet of game.bullets) {
+            if (bullet.hit) continue;
+
+            if (overlaps(
+              { x: bullet.x, y: bullet.y, w: bullet.w, h: bullet.h },
+              {
+                x: game.boss.x,
+                y: game.boss.y,
+                w: game.boss.w,
+                h: game.boss.h,
+              }
+            )) {
+              bullet.hit = true;
+              game.boss.hp -= 1;
+
+              if (game.boss.hp <= 0) {
+                const defeatedBoss = game.boss;
+                defeatedBoss.dead = true;
+                game.score += defeatedBoss.reward;
+
+                for (let i = 0; i < 40; i++) {
+                  game.particles.push({
+                    x: defeatedBoss.x + defeatedBoss.w / 2,
+                    y: defeatedBoss.y + defeatedBoss.h / 2,
+                    vx: (Math.random() - 0.5) * 10,
+                    vy: (Math.random() - 0.5) * 10,
+                    life: 45,
+                  });
+                }
+
+                game.stage += 1;
+                game.nextBossScore =
+                  game.score + 1200 + game.stage * 500;
+
+                game.boss = null;
+                game.bossWarning = false;
+                game.turretSpawn = 180;
+              }
+
+              break;
+            }
+          }
+        }
+
+        // Remove used player bullets
         game.bullets = game.bullets.filter(
           (bullet) => !bullet.hit && bullet.x < W + 30
         );
 
-        // Update destruction particles
+        // Update particles
         game.particles.forEach((particle) => {
           particle.x += particle.vx * delta;
           particle.y += particle.vy * delta;
@@ -1514,7 +1674,7 @@ export default function App() {
           (particle) => particle.life > 0
         );
 
-        // Player collision
+        // Player collision box
         const playerBox = {
           x: player.x + 5,
           y: player.y + 4,
@@ -1522,6 +1682,7 @@ export default function App() {
           h: PLAYER_H - 8,
         };
 
+        // Collision with obstacles
         for (const o of game.obstacles) {
           if (o.x < 0 || o.w <= 0) continue;
 
@@ -1647,21 +1808,13 @@ export default function App() {
         }
 
         // Remove offscreen objects
-        game.obstacles = game.obstacles.filter(
-          (o) => o.x + o.w > -30
-        );
-
-        game.turrets = game.turrets.filter(
-          (turret) => !turret.dead
-        );
-
+        game.obstacles = game.obstacles.filter((o) => o.x + o.w > -30);
+        game.turrets = game.turrets.filter((turret) => !turret.dead);
         game.coins = game.coins.filter(
           (coin) => !coin.taken && coin.x + coin.r > -30
         );
-
         game.powerups = game.powerups.filter(
-          (powerup) =>
-            !powerup.taken && powerup.x + powerup.r > -30
+          (powerup) => !powerup.taken && powerup.x + powerup.r > -30
         );
 
         if (game.frame % 5 === 0) {
@@ -1669,12 +1822,10 @@ export default function App() {
         }
       }
 
+      // Draw game objects
       if (game) {
         game.coins.forEach((coin) => drawCoin(ctx, coin));
-
-        game.powerups.forEach((powerup) =>
-          drawPowerUp(ctx, powerup)
-        );
+        game.powerups.forEach((powerup) => drawPowerUp(ctx, powerup));
 
         game.obstacles.forEach((o) => {
           if (o.type === "mine") drawMine(ctx, o);
@@ -1685,29 +1836,20 @@ export default function App() {
 
           if (o.type === "laser") drawLaser(ctx, o);
 
-          if (
-            o.type === "drone" ||
-            o.type === "armoredDrone" ||
-            o.type === "hunter"
-          ) {
+          if (["drone", "armoredDrone", "hunter"].includes(o.type)) {
             drawDrone(ctx, o);
           }
         });
 
-        game.turrets.forEach((turret) => {
-          drawTurret(ctx, turret);
-        });
+        game.turrets.forEach((turret) => drawTurret(ctx, turret));
 
-        game.particles.forEach((particle) => {
-          // Draw particles even during their final frames
-        });
+        if (game.boss) {
+          drawBoss(ctx, game.boss);
+        }
+
         drawParticles(ctx, game.particles);
-
         game.bullets.forEach((bullet) => drawBullet(ctx, bullet));
-
-        game.enemyBullets.forEach((bullet) => {
-          drawEnemyBullet(ctx, bullet);
-        });
+        game.enemyBullets.forEach((bullet) => drawEnemyBullet(ctx, bullet));
 
         drawPlayer(ctx, game.player, timestamp);
 
@@ -1727,21 +1869,25 @@ export default function App() {
 
           ctx.textAlign = "right";
           ctx.fillStyle = "#8ab9f7";
+          ctx.fillText(`STAGE ${game.stage}`, W - 18, 24);
 
-          const s = game.score;
+          if (game.boss) {
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#ff6688";
+            ctx.font = "bold 13px system-ui";
+            ctx.fillText("BOSS FIGHT", W / 2, 25);
+          }
 
-          const level =
-            s < 250
-              ? "LEVEL 1"
-              : s < 750
-              ? "LEVEL 2"
-              : s < 1200
-              ? "LEVEL 3"
-              : s < 1800
-              ? "LEVEL 4"
-              : "MAX LEVEL";
-
-          ctx.fillText(level, W - 18, 24);
+          if (game.bossWarningTimer > 0) {
+            game.bossWarningTimer -= 1;
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#ff426f";
+            ctx.font = "900 26px system-ui";
+            ctx.shadowBlur = 18;
+            ctx.shadowColor = "#ff174f";
+            ctx.fillText("BOSS INCOMING!", W / 2, 72);
+            ctx.shadowBlur = 0;
+          }
         }
       } else {
         drawPlayer(
@@ -1769,10 +1915,7 @@ export default function App() {
   }, [status, finishRun]);
 
   const remainingSeconds = checkInInfo?.nextCheckInAt
-    ? Math.max(
-        0,
-        Math.ceil((checkInInfo.nextCheckInAt - now) / 1000)
-      )
+    ? Math.max(0, Math.ceil((checkInInfo.nextCheckInAt - now) / 1000))
     : 0;
 
   const canStartWithoutTransaction =
@@ -1949,7 +2092,6 @@ export default function App() {
               shoot(event);
               return;
             }
-
             jump();
           }}
           aria-label="Base Rush game"
@@ -2010,8 +2152,8 @@ export default function App() {
         <strong>HOW TO SCORE</strong>
         <p>
           +100 points for every Base token collected while jumping.
-          Destroy enemy turrets for +250, +500, +750 or +1000 points.
-          No points for survival time.
+          Destroy enemy robots for bonus points. Defeat each boss to
+          unlock the next stage and earn a larger reward.
         </p>
       </section>
 
@@ -2073,7 +2215,7 @@ export default function App() {
 
       <footer>
         <span>
-          BASE RUSH <b>0.7.0</b>
+          BASE RUSH <b>0.8.0</b>
         </span>
 
         <span>
