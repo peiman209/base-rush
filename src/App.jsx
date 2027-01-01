@@ -25,6 +25,7 @@ const CONTRACT_ABI = [
 const COIN_SCORE = 100;
 const POWERUP_DURATION = 7000;
 const FIRE_COOLDOWN = 260;
+const PLAYER_MOVE_SPEED = 5.5;
 
 function getWalletProviders() {
   if (typeof window === "undefined" || !window.ethereum) return [];
@@ -62,10 +63,6 @@ function getErrorMessage(error) {
 
 function getGameSpeed(score) {
   return Math.min(9, 4.5 + score / 650);
-}
-
-function getDifficulty(score) {
-  return Math.min(1, score / 2000);
 }
 
 function getMaxEnemies(stage) {
@@ -252,10 +249,7 @@ function spawnTurret(game) {
     reward: stats.reward,
     fireRate: stats.fireRate,
     fireTimer: 55 + Math.random() * 45,
-
-    // Turret bullet speed remains unchanged.
     bulletSpeed: stats.bulletSpeed * 2,
-
     dead: false,
     phase: Math.random() * 6,
   });
@@ -278,16 +272,12 @@ function spawnBoss(game) {
     maxHp: hp,
     stage,
     reward: 1000 + stage * 500,
-
-    // Delay the first boss attack.
     fireTimer: 100,
 
     // Longer delay between boss volleys.
     fireRate: Math.max(90, 165 - stage * 8),
 
-    // Boss bullet speed remains unchanged.
     bulletSpeed: (4.5 + stage * 0.6) * 2 * 0.7,
-
     phase: 0,
     dead: false,
     attackMode: 0,
@@ -845,6 +835,12 @@ export default function App() {
   const gameRef = useRef(null);
   const startingRef = useRef(false);
 
+  // Keyboard movement state.
+  const keysRef = useRef({
+    forward: false,
+    backward: false,
+  });
+
   const gameShellRef = useRef(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -1127,6 +1123,10 @@ export default function App() {
     setScore(finalScore);
     setStatus("over");
 
+    // Stop any held movement keys after the run ends.
+    keysRef.current.forward = false;
+    keysRef.current.backward = false;
+
     setBest((old) => {
       const next = Math.max(old, finalScore);
 
@@ -1161,6 +1161,9 @@ export default function App() {
   }, [wallet, loadLeaderboard]);
 
   const startGame = useCallback(() => {
+    keysRef.current.forward = false;
+    keysRef.current.backward = false;
+
     gameRef.current = createGame();
     setScore(0);
     setStatus("playing");
@@ -1280,8 +1283,19 @@ export default function App() {
     });
   }, [status]);
 
+  // Keyboard controls: A/D movement, Space/W/Up jump, F/Enter shoot.
   useEffect(() => {
-    const onKey = (event) => {
+    const onKeyDown = (event) => {
+      if (event.code === "KeyA") {
+        event.preventDefault();
+        keysRef.current.forward = true;
+      }
+
+      if (event.code === "KeyD") {
+        event.preventDefault();
+        keysRef.current.backward = true;
+      }
+
       if (["Space", "ArrowUp", "KeyW"].includes(event.code)) {
         event.preventDefault();
         if (!event.repeat) jump();
@@ -1291,14 +1305,32 @@ export default function App() {
         event.preventDefault();
         if (!event.repeat) shoot(event);
       }
+    };
 
-      if (event.code === "Escape" && document.fullscreenElement) {
-        // Browser handles exiting fullscreen with Escape.
+    const onKeyUp = (event) => {
+      if (event.code === "KeyA") {
+        keysRef.current.forward = false;
+      }
+
+      if (event.code === "KeyD") {
+        keysRef.current.backward = false;
       }
     };
 
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const onWindowBlur = () => {
+      keysRef.current.forward = false;
+      keysRef.current.backward = false;
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onWindowBlur);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onWindowBlur);
+    };
   }, [jump, shoot]);
 
   useEffect(() => {
@@ -1362,7 +1394,22 @@ export default function App() {
         const speed = game.speed * delta;
         const player = game.player;
 
-        // Player physics
+        // Player horizontal movement.
+        if (keysRef.current.forward) {
+          player.x += PLAYER_MOVE_SPEED * delta;
+        }
+
+        if (keysRef.current.backward) {
+          player.x -= PLAYER_MOVE_SPEED * delta;
+        }
+
+        // Keep player inside the canvas.
+        player.x = Math.max(
+          0,
+          Math.min(W - PLAYER_W, player.x)
+        );
+
+        // Player physics.
         player.vy += 0.62 * delta;
         player.y += player.vy * delta;
 
@@ -1436,7 +1483,7 @@ export default function App() {
           }
         }
 
-        // Existing enemies movement
+        // Existing enemies movement.
         game.obstacles.forEach((o) => {
           o.x -= speed * (o.speedFactor || 1);
 
@@ -1464,7 +1511,7 @@ export default function App() {
           powerup.phase += 0.07 * delta;
         });
 
-        // Turret movement and shooting
+        // Turret movement and shooting.
         game.turrets.forEach((turret) => {
           if (turret.dead) return;
 
@@ -1504,12 +1551,12 @@ export default function App() {
           }
         });
 
-        // Boss appearance when score threshold is reached
+        // Boss appearance when score threshold is reached.
         if (!game.boss && game.score >= game.nextBossScore) {
           spawnBoss(game);
         }
 
-        // Boss movement and attack
+        // Boss movement and attack.
         if (game.boss && !game.boss.dead) {
           const boss = game.boss;
 
@@ -1544,18 +1591,18 @@ export default function App() {
           }
         }
 
-        // Move player bullets
+        // Move player bullets.
         game.bullets.forEach((bullet) => {
           bullet.x += bullet.speed * delta;
         });
 
-        // Move enemy bullets
+        // Move enemy bullets.
         game.enemyBullets.forEach((bullet) => {
           bullet.x += bullet.vx * delta;
           bullet.y += bullet.vy * delta;
         });
 
-        // Player bullets destroy enemy bullets
+        // Player bullets destroy enemy bullets.
         for (const bullet of game.bullets) {
           if (bullet.hit) continue;
 
@@ -1589,7 +1636,7 @@ export default function App() {
           }
         }
 
-        // Player bullets hit moving enemies
+        // Player bullets hit moving enemies.
         for (const bullet of game.bullets) {
           if (bullet.hit) continue;
 
@@ -1622,7 +1669,7 @@ export default function App() {
           }
         }
 
-        // Player bullets hit robot turrets
+        // Player bullets hit robot turrets.
         for (const bullet of game.bullets) {
           if (bullet.hit) continue;
 
@@ -1656,7 +1703,7 @@ export default function App() {
           }
         }
 
-        // Player bullets hit boss
+        // Player bullets hit boss.
         if (game.boss && !game.boss.dead) {
           for (const bullet of game.bullets) {
             if (bullet.hit) continue;
@@ -1706,7 +1753,7 @@ export default function App() {
           (bullet) => !bullet.hit && bullet.x < W + 30
         );
 
-        // Update particles
+        // Update particles.
         game.particles.forEach((particle) => {
           particle.x += particle.vx * delta;
           particle.y += particle.vy * delta;
@@ -1717,7 +1764,7 @@ export default function App() {
           (particle) => particle.life > 0
         );
 
-        // Player collision box
+        // Player collision box.
         const playerBox = {
           x: player.x + 5,
           y: player.y + 4,
@@ -1725,7 +1772,7 @@ export default function App() {
           h: PLAYER_H - 8,
         };
 
-        // Collision with obstacles
+        // Collision with obstacles.
         for (const o of game.obstacles) {
           if (o.x < 0 || o.w <= 0) continue;
 
@@ -1767,7 +1814,7 @@ export default function App() {
           }
         }
 
-        // Enemy bullets hit player
+        // Enemy bullets hit player.
         for (const bullet of game.enemyBullets) {
           if (bullet.hit) continue;
 
@@ -1800,7 +1847,7 @@ export default function App() {
             bullet.y < H + 30
         );
 
-        // Collect Base coins only while airborne
+        // Collect Base coins only while airborne.
         for (const coin of game.coins) {
           if (coin.taken) continue;
 
@@ -1827,7 +1874,7 @@ export default function App() {
           }
         }
 
-        // Collect powerups
+        // Collect powerups.
         for (const powerup of game.powerups) {
           if (powerup.taken) continue;
 
@@ -1850,7 +1897,7 @@ export default function App() {
           }
         }
 
-        // Remove offscreen objects
+        // Remove offscreen objects.
         game.obstacles = game.obstacles.filter((o) => o.x + o.w > -30);
         game.turrets = game.turrets.filter((turret) => !turret.dead);
         game.coins = game.coins.filter(
@@ -1865,7 +1912,7 @@ export default function App() {
         }
       }
 
-      // Draw game objects
+      // Draw game objects.
       if (game) {
         game.coins.forEach((coin) => drawCoin(ctx, coin));
         game.powerups.forEach((powerup) => drawPowerUp(ctx, powerup));
@@ -2201,7 +2248,15 @@ export default function App() {
         />
 
         <div className="controls">
-          <span>SPACE / ↑ JUMP</span>
+          <div className="control-hint">
+            <strong>A / D</strong>
+            <span>MOVE</span>
+          </div>
+
+          <div className="control-hint">
+            <strong>LEFT CLICK / SPACE</strong>
+            <span>JUMP</span>
+          </div>
 
           <button
             onClick={status === "playing" ? finishRun : handleStart}
@@ -2242,7 +2297,10 @@ export default function App() {
             )}
           </button>
 
-          <span>RIGHT CLICK / F TO SHOOT</span>
+          <div className="control-hint">
+            <strong>RIGHT CLICK / F</strong>
+            <span>SHOOT</span>
+          </div>
         </div>
 
         <div className="mobile-game-controls">
