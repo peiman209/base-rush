@@ -282,10 +282,10 @@ function spawnBoss(game) {
     // Delay the first boss attack.
     fireTimer: 100,
 
-    // Increase the interval between boss volleys.
-    fireRate: Math.max(45, 110 - stage * 8),
+    // Longer delay between boss volleys.
+    fireRate: Math.max(90, 165 - stage * 8),
 
-    // Boss bullet speed reduced by 30%.
+    // Boss bullet speed remains unchanged.
     bulletSpeed: (4.5 + stage * 0.6) * 2 * 0.7,
 
     phase: 0,
