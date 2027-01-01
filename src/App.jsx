@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, Play, RotateCcw, Trophy, Zap } from "lucide-react";
 
 const W = 720, H = 420;
