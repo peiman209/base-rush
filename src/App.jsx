@@ -14,12 +14,13 @@ import {
   ExternalLink,
   Shield,
   Magnet,
+  Crosshair,
 } from "lucide-react";
 
 const W = 720;
 const H = 420;
-const PLAYER_W = 34;
-const PLAYER_H = 42;
+const PLAYER_W = 36;
+const PLAYER_H = 44;
 const GROUND_Y = H - 42;
 
 const BASE_CHAIN_ID = "0x2105";
@@ -33,7 +34,9 @@ const CONTRACT_ABI = [
   "function CHECK_IN_INTERVAL() external view returns (uint256)",
 ];
 
+const COIN_SCORE = 100;
 const POWERUP_DURATION = 7000;
+const FIRE_COOLDOWN = 260;
 
 function getWalletProviders() {
   if (typeof window === "undefined" || !window.ethereum) return [];
@@ -74,14 +77,21 @@ function getErrorMessage(error) {
   );
 }
 
-// ---------- Game helpers ----------
-
-function getDifficulty(score) {
-  return Math.min(1, score / 2200);
+function getGameSpeed(score) {
+  return Math.min(9, 4.5 + score / 650);
 }
 
-function getGameSpeed(score) {
-  return Math.min(8.5, 4.2 + score / 650);
+function getDifficulty(score) {
+  return Math.min(1, score / 2000);
+}
+
+function overlaps(a, b) {
+  return (
+    a.x < b.x + b.w &&
+    a.x + a.w > b.x &&
+    a.y < b.y + b.h &&
+    a.y + a.h > b.y
+  );
 }
 
 function createGame() {
@@ -93,62 +103,45 @@ function createGame() {
       grounded: true,
       jumps: 0,
       shield: false,
-      shieldUsed: false,
       shieldUntil: 0,
       magnetUntil: 0,
     },
     obstacles: [],
     coins: [],
     powerups: [],
+    bullets: [],
     particles: [],
-    frame: 0,
     score: 0,
-    speed: 4.2,
+    frame: 0,
+    speed: 4.5,
     spawn: 65,
-    coinSpawn: 35,
+    coinSpawn: 45,
     powerupSpawn: 650,
+    lastShot: 0,
+    lastTime: 0,
     ended: false,
     finished: false,
-    lastTime: 0,
   };
 }
 
-function rectsOverlap(a, b) {
-  return (
-    a.x < b.x + b.w &&
-    a.x + a.w > b.x &&
-    a.y < b.y + b.h &&
-    a.y + a.h > b.y
-  );
-}
+// ---------------- ENEMIES ----------------
 
 function spawnObstacle(game) {
   const score = game.score;
-  const difficulty = getDifficulty(score);
+  const types = ["mine", "bot"];
 
-  const available = ["mine", "bot"];
+  if (score >= 250) types.push("fastbot");
+  if (score >= 500) types.push("laser");
+  if (score >= 750) types.push("drone");
+  if (score >= 1200) types.push("armoredDrone");
+  if (score >= 1700) types.push("hunter");
 
-  if (score >= 700) available.push("laser");
-  if (score >= 1200) available.push("drone");
+  let type = types[Math.floor(Math.random() * types.length)];
 
-  // Keep the obstacle selection progressive.
-  const roll = Math.random();
-  let type = "mine";
-
-  if (score < 300) {
-    type = roll < 0.75 ? "mine" : "bot";
-  } else if (score < 700) {
-    type = roll < 0.48 ? "mine" : "bot";
-  } else if (score < 1200) {
-    type = roll < 0.38 ? "mine" : roll < 0.72 ? "bot" : "laser";
-  } else {
-    type = available[Math.floor(Math.random() * available.length)];
-  }
-
-  const x = W + 25;
+  const x = W + 30;
 
   if (type === "mine") {
-    const size = 27 + Math.random() * 9;
+    const size = 29 + Math.random() * 7;
 
     game.obstacles.push({
       type,
@@ -157,17 +150,20 @@ function spawnObstacle(game) {
       w: size,
       h: size,
       rotation: 0,
+      hp: Infinity,
     });
   }
 
-  if (type === "bot") {
+  if (type === "bot" || type === "fastbot") {
     game.obstacles.push({
       type,
       x,
-      y: GROUND_Y - 38,
-      w: 36,
-      h: 38,
+      y: GROUND_Y - 40,
+      w: 38,
+      h: 40,
       phase: Math.random() * 6,
+      hp: type === "fastbot" ? 2 : 1,
+      speedFactor: type === "fastbot" ? 1.65 : 1.15,
     });
   }
 
@@ -175,36 +171,69 @@ function spawnObstacle(game) {
     game.obstacles.push({
       type,
       x,
-      y: GROUND_Y - 62,
-      w: 72,
+      y: GROUND_Y - 63,
+      w: 76,
       h: 9,
       phase: Math.random() * 6,
+      hp: Infinity,
     });
   }
 
-  if (type === "drone") {
-    const height = 125 + Math.random() * 85;
+  if (
+    type === "drone" ||
+    type === "armoredDrone" ||
+    type === "hunter"
+  ) {
+    const height =
+      type === "hunter"
+        ? 95 + Math.random() * 130
+        : 125 + Math.random() * 85;
 
     game.obstacles.push({
       type,
       x,
       y: GROUND_Y - height,
-      w: 43,
-      h: 27,
       baseY: GROUND_Y - height,
+      w: type === "armoredDrone" ? 50 : 44,
+      h: 30,
       phase: Math.random() * 6,
+      hp:
+        type === "armoredDrone"
+          ? 3
+          : type === "hunter"
+          ? 2
+          : 1,
+      speedFactor: type === "armoredDrone" ? 1.4 : 1.2,
     });
   }
 
-  const baseGap = 100 - difficulty * 24;
-  game.spawn = Math.max(52, baseGap + Math.random() * 40);
+  const difficulty = getDifficulty(score);
+
+  game.spawn = Math.max(
+    33,
+    90 - difficulty * 48 + Math.random() * 25
+  );
+
+  // Additional enemies in later stages
+  if (score >= 1000 && Math.random() < 0.28) {
+    game.obstacles.push({
+      type: "fastbot",
+      x: x + 135,
+      y: GROUND_Y - 40,
+      w: 38,
+      h: 40,
+      phase: 0,
+      hp: 2,
+      speedFactor: 1.5,
+    });
+  }
 }
 
 function spawnCoin(game) {
   game.coins.push({
-    x: W + 15,
-    y: GROUND_Y - 95 - Math.random() * 145,
-    r: 10,
+    x: W + 20,
+    y: GROUND_Y - 95 - Math.random() * 160,
+    r: 11,
     spin: Math.random() * 6,
     taken: false,
   });
@@ -216,24 +245,135 @@ function spawnPowerUp(game) {
   game.powerups.push({
     type,
     x: W + 20,
-    y: GROUND_Y - 105 - Math.random() * 115,
+    y: GROUND_Y - 110 - Math.random() * 110,
     r: 15,
     phase: Math.random() * 6,
     taken: false,
   });
 
-  game.powerupSpawn = 650 + Math.random() * 450;
+  game.powerupSpawn = 650 + Math.random() * 400;
 }
 
-// ---------- Drawing helpers ----------
+// ---------------- DRAWING ----------------
 
-function drawMine(ctx, obstacle) {
-  const cx = obstacle.x + obstacle.w / 2;
-  const cy = obstacle.y + obstacle.h / 2;
+function drawBackground(ctx) {
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#0b2450");
+  bg.addColorStop(1, "#071126");
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = "rgba(80,150,255,.10)";
+  ctx.lineWidth = 1;
+
+  for (let x = 0; x < W; x += 36) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+
+  for (let y = 30; y < H; y += 36) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#132b50";
+  ctx.fillRect(0, H - 40, W, 40);
+
+  ctx.fillStyle = "#2d83ff";
+  ctx.shadowBlur = 12;
+  ctx.shadowColor = "#2d83ff";
+  ctx.fillRect(0, H - 42, W, 2);
+  ctx.shadowBlur = 0;
+}
+
+function drawPlayer(ctx, player, now) {
+  const x = player.x;
+  const y = player.y;
+  const cx = x + PLAYER_W / 2;
+
+  ctx.save();
+
+  if (player.shield && now < player.shieldUntil) {
+    ctx.beginPath();
+    ctx.arc(cx, y + 22, 34, 0, Math.PI * 2);
+    ctx.strokeStyle = "#42e8ff";
+    ctx.lineWidth = 3;
+    ctx.shadowBlur = 22;
+    ctx.shadowColor = "#42e8ff";
+    ctx.stroke();
+  }
+
+  // Antenna
+  ctx.strokeStyle = "#6bdcff";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cx, y + 5);
+  ctx.lineTo(cx, y - 4);
+  ctx.stroke();
+
+  ctx.fillStyle = "#fff";
+  ctx.shadowBlur = 12;
+  ctx.shadowColor = "#42e8ff";
+  ctx.beginPath();
+  ctx.arc(cx, y - 6, 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Head
+  ctx.fillStyle = "#1689e8";
+  ctx.strokeStyle = "#75dcff";
+  ctx.lineWidth = 2;
+  ctx.shadowBlur = 18;
+  ctx.shadowColor = "#1689e8";
+
+  ctx.beginPath();
+  ctx.roundRect(x + 3, y + 2, 30, 20, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  // Eyes
+  ctx.shadowBlur = 10;
+  ctx.shadowColor = "#fff";
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(x + 9, y + 10, 5, 4);
+  ctx.fillRect(x + 22, y + 10, 5, 4);
+
+  // Body
+  ctx.shadowBlur = 12;
+  ctx.shadowColor = "#1689e8";
+  ctx.fillStyle = "#123e70";
+  ctx.strokeStyle = "#48bfff";
+
+  ctx.beginPath();
+  ctx.roundRect(x + 5, y + 24, 26, 16, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Base inspired chest mark
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(x + 12, y + 29, 13, 3);
+  ctx.fillRect(x + 12, y + 34, 13, 3);
+
+  // Legs
+  ctx.fillStyle = "#55c8ff";
+  ctx.fillRect(x + 8, y + 40, 8, 3);
+  ctx.fillRect(x + 21, y + 40, 8, 3);
+
+  ctx.restore();
+}
+
+function drawMine(ctx, o) {
+  const cx = o.x + o.w / 2;
+  const cy = o.y + o.h / 2;
 
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.rotate(obstacle.rotation);
+  ctx.rotate(o.rotation);
 
   ctx.shadowBlur = 17;
   ctx.shadowColor = "#ff315d";
@@ -245,12 +385,12 @@ function drawMine(ctx, obstacle) {
 
   for (let i = 0; i < 16; i++) {
     const angle = (Math.PI * 2 * i) / 16;
-    const radius = i % 2 === 0 ? obstacle.w * 0.53 : obstacle.w * 0.36;
-    const x = Math.cos(angle) * radius;
-    const y = Math.sin(angle) * radius;
+    const radius = i % 2 === 0 ? o.w * 0.53 : o.w * 0.36;
+    const px = Math.cos(angle) * radius;
+    const py = Math.sin(angle) * radius;
 
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
   }
 
   ctx.closePath();
@@ -266,97 +406,114 @@ function drawMine(ctx, obstacle) {
   ctx.restore();
 }
 
-function drawBot(ctx, obstacle) {
-  const bob = Math.sin(obstacle.phase) * 2;
+function drawBot(ctx, o) {
+  const fast = o.type === "fastbot";
+  const bob = Math.sin(o.phase) * 2;
 
   ctx.save();
   ctx.shadowBlur = 16;
-  ctx.shadowColor = "#ff315d";
+  ctx.shadowColor = fast ? "#c45aff" : "#ff315d";
 
-  ctx.fillStyle = "#a51f49";
-  ctx.strokeStyle = "#ff7195";
+  ctx.fillStyle = fast ? "#7622a9" : "#a51f49";
+  ctx.strokeStyle = fast ? "#e1a3ff" : "#ff7195";
   ctx.lineWidth = 2;
 
   ctx.beginPath();
-  ctx.roundRect(
-    obstacle.x,
-    obstacle.y + bob,
-    obstacle.w,
-    obstacle.h,
-    7
-  );
+  ctx.roundRect(o.x, o.y + bob, o.w, o.h, 7);
   ctx.fill();
   ctx.stroke();
 
   ctx.shadowBlur = 0;
   ctx.fillStyle = "#ffb5c7";
-  ctx.fillRect(obstacle.x + 7, obstacle.y + 11 + bob, 6, 5);
-  ctx.fillRect(obstacle.x + 23, obstacle.y + 11 + bob, 6, 5);
+  ctx.fillRect(o.x + 7, o.y + 11 + bob, 6, 5);
+  ctx.fillRect(o.x + 24, o.y + 11 + bob, 6, 5);
 
   ctx.fillStyle = "#57162d";
-  ctx.fillRect(obstacle.x + 10, obstacle.y + 27 + bob, 16, 3);
+  ctx.fillRect(o.x + 10, o.y + 28 + bob, 18, 3);
+
+  if (o.hp > 1) {
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 10px Arial";
+    ctx.fillText(String(o.hp), o.x + 14, o.y - 5);
+  }
 
   ctx.restore();
 }
 
-function drawLaser(ctx, obstacle) {
-  const pulse = 0.65 + Math.sin(obstacle.phase) * 0.25;
+function drawLaser(ctx, o) {
+  const pulse = 0.65 + Math.sin(o.phase) * 0.25;
 
   ctx.save();
-
-  // Laser support columns
   ctx.fillStyle = "#7134b9";
   ctx.shadowBlur = 12;
   ctx.shadowColor = "#a64cff";
 
-  ctx.fillRect(obstacle.x + 3, obstacle.y - 17, 7, 62);
-  ctx.fillRect(obstacle.x + obstacle.w - 10, obstacle.y - 17, 7, 62);
+  ctx.fillRect(o.x + 3, o.y - 17, 7, 62);
+  ctx.fillRect(o.x + o.w - 10, o.y - 17, 7, 62);
 
-  // Laser beam
   ctx.globalAlpha = pulse;
   ctx.fillStyle = "#ff315d";
   ctx.shadowBlur = 22;
   ctx.shadowColor = "#ff315d";
-  ctx.fillRect(obstacle.x, obstacle.y, obstacle.w, obstacle.h);
+  ctx.fillRect(o.x, o.y, o.w, o.h);
 
   ctx.fillStyle = "#ffd8e1";
-  ctx.fillRect(obstacle.x, obstacle.y + 3, obstacle.w, 3);
+  ctx.fillRect(o.x, o.y + 3, o.w, 3);
 
   ctx.restore();
 }
 
-function drawDrone(ctx, obstacle) {
-  const bob = Math.sin(obstacle.phase) * 7;
+function drawDrone(ctx, o) {
+  const bob = Math.sin(o.phase) * 7;
+  const armored = o.type === "armoredDrone";
+  const hunter = o.type === "hunter";
 
   ctx.save();
-  ctx.translate(obstacle.x, obstacle.y + bob);
+  ctx.translate(o.x, o.y + bob);
 
   ctx.shadowBlur = 18;
-  ctx.shadowColor = "#bd55ff";
+  ctx.shadowColor = hunter
+    ? "#ff315d"
+    : armored
+    ? "#ff9c52"
+    : "#bd55ff";
 
-  ctx.fillStyle = "#6331a5";
-  ctx.strokeStyle = "#d39aff";
+  ctx.fillStyle = hunter
+    ? "#9f2445"
+    : armored
+    ? "#9b3b20"
+    : "#6331a5";
+
+  ctx.strokeStyle = hunter
+    ? "#ff8aa5"
+    : armored
+    ? "#ffb36b"
+    : "#d39aff";
+
   ctx.lineWidth = 2;
 
   ctx.beginPath();
-  ctx.roundRect(0, 4, obstacle.w, obstacle.h - 7, 9);
+  ctx.roundRect(0, 4, o.w, o.h - 7, 9);
   ctx.fill();
   ctx.stroke();
 
   ctx.shadowBlur = 0;
-
-  // Drone wings
   ctx.fillStyle = "#a85cff";
   ctx.fillRect(-8, 8, 10, 5);
-  ctx.fillRect(obstacle.w - 2, 8, 10, 5);
+  ctx.fillRect(o.w - 2, 8, 10, 5);
 
-  // Eye
   ctx.fillStyle = "#ff426f";
   ctx.shadowBlur = 12;
   ctx.shadowColor = "#ff426f";
   ctx.beginPath();
-  ctx.arc(obstacle.w / 2, 15, 5, 0, Math.PI * 2);
+  ctx.arc(o.w / 2, 15, 5, 0, Math.PI * 2);
   ctx.fill();
+
+  if (o.hp > 1) {
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 10px Arial";
+    ctx.fillText(String(o.hp), o.w / 2 - 3, -2);
+  }
 
   ctx.restore();
 }
@@ -368,7 +525,7 @@ function drawCoin(ctx, coin) {
   ctx.translate(coin.x, coin.y);
   ctx.rotate(Math.sin(coin.spin) * 0.25);
 
-  ctx.shadowBlur = 18;
+  ctx.shadowBlur = 20;
   ctx.shadowColor = "#4b9dff";
   ctx.fillStyle = "#2f86ff";
 
@@ -381,7 +538,7 @@ function drawCoin(ctx, coin) {
   ctx.stroke();
 
   ctx.fillStyle = "#fff";
-  ctx.font = "bold 12px Arial";
+  ctx.font = "bold 13px Arial";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("B", 0, 1);
@@ -393,7 +550,8 @@ function drawPowerUp(ctx, powerup) {
   if (powerup.taken) return;
 
   const bob = Math.sin(powerup.phase) * 4;
-  const color = powerup.type === "shield" ? "#42e8ff" : "#b66cff";
+  const color =
+    powerup.type === "shield" ? "#42e8ff" : "#b66cff";
 
   ctx.save();
   ctx.translate(powerup.x, powerup.y + bob);
@@ -419,41 +577,16 @@ function drawPowerUp(ctx, powerup) {
   ctx.restore();
 }
 
-function drawPlayer(ctx, player, now) {
-  const centerX = player.x + PLAYER_W / 2;
-  const centerY = player.y + PLAYER_H / 2;
-
+function drawBullet(ctx, bullet) {
   ctx.save();
-
-  if (player.shield && now < player.shieldUntil) {
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, 31, 0, Math.PI * 2);
-    ctx.strokeStyle = "#42e8ff";
-    ctx.lineWidth = 3;
-    ctx.shadowBlur = 20;
-    ctx.shadowColor = "#42e8ff";
-    ctx.stroke();
-  }
-
-  ctx.shadowBlur = 20;
-  ctx.shadowColor = "#4b9dff";
-  ctx.fillStyle = "#2f86ff";
-
-  ctx.beginPath();
-  ctx.roundRect(player.x, player.y, PLAYER_W, PLAYER_H, 10);
-  ctx.fill();
-
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 19px Arial";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("B", centerX, centerY + 1);
-
+  ctx.fillStyle = "#54eaff";
+  ctx.shadowBlur = 18;
+  ctx.shadowColor = "#54eaff";
+  ctx.fillRect(bullet.x, bullet.y, bullet.w, bullet.h);
   ctx.restore();
 }
 
-// ---------- Main App ----------
+// ---------------- MAIN APP ----------------
 
 export default function App() {
   const canvasRef = useRef(null);
@@ -471,7 +604,6 @@ export default function App() {
     }
   });
 
-  // Wallet
   const [wallet, setWallet] = useState("");
   const [walletProvider, setWalletProvider] = useState(null);
   const [walletName, setWalletName] = useState("");
@@ -479,14 +611,12 @@ export default function App() {
   const [walletMenu, setWalletMenu] = useState(false);
   const [providers, setProviders] = useState([]);
 
-  // Onchain check-in
   const [checkInInfo, setCheckInInfo] = useState(null);
   const [starting, setStarting] = useState(false);
   const [pendingTx, setPendingTx] = useState("");
   const [checkInMessage, setCheckInMessage] = useState("");
   const [now, setNow] = useState(Date.now());
 
-  // Leaderboard
   const [leaderboard, setLeaderboard] = useState([]);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
@@ -504,13 +634,12 @@ export default function App() {
     };
   }, []);
 
-  // Countdown
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  // Read onchain check-in status
+  // Read check-in status
   const refreshCheckInStatus = useCallback(
     async (account = wallet, selectedProvider = walletProvider) => {
       if (!account || !selectedProvider) {
@@ -556,17 +685,15 @@ export default function App() {
 
         setWalletError("");
       } catch (error) {
-        console.error("Check-in status error:", error);
+        console.error(error);
         setCheckInInfo(null);
-        setWalletError(
-          "Could not read the Base Rush contract. Please try again."
-        );
+        setWalletError("Could not read the Base Rush contract.");
       }
     },
     [wallet, walletProvider]
   );
 
-  // Wallet listeners
+  // Wallet events
   useEffect(() => {
     if (!walletProvider) return;
 
@@ -577,7 +704,6 @@ export default function App() {
       setCheckInInfo(null);
       setCheckInMessage("");
       setPendingTx("");
-      setWalletError("");
 
       if (!account) {
         setWalletProvider(null);
@@ -702,9 +828,7 @@ export default function App() {
 
       setLeaderboard(data.leaderboard || []);
     } catch (error) {
-      setLeaderboardError(
-        error.message || "Could not load leaderboard."
-      );
+      setLeaderboardError(error.message || "Could not load leaderboard.");
     } finally {
       setLeaderboardLoading(false);
     }
@@ -714,7 +838,7 @@ export default function App() {
     loadLeaderboard();
   }, [loadLeaderboard]);
 
-  // Finish game and save score
+  // Finish game and submit score
   const finishRun = useCallback(async () => {
     const game = gameRef.current;
 
@@ -726,6 +850,7 @@ export default function App() {
     const finalScore = Math.floor(game.score);
 
     setScore(finalScore);
+
     setStatus("over");
 
     setBest((old) => {
@@ -734,7 +859,7 @@ export default function App() {
       try {
         localStorage.setItem("base-rush-best", String(next));
       } catch {
-        // Storage may be unavailable.
+        // Storage unavailable.
       }
 
       return next;
@@ -762,20 +887,17 @@ export default function App() {
 
       await loadLeaderboard();
     } catch (error) {
-      setLeaderboardError(
-        error.message || "Score submission failed."
-      );
+      setLeaderboardError(error.message || "Score submission failed.");
     }
   }, [wallet, loadLeaderboard]);
 
-  // Start game
   const startGame = useCallback(() => {
     gameRef.current = createGame();
     setScore(0);
     setStatus("playing");
   }, []);
 
-  // Daily check-in before starting
+  // Daily check-in gate
   const handleStart = useCallback(async () => {
     if (status === "playing" || startingRef.current) return;
 
@@ -817,9 +939,7 @@ export default function App() {
         const tx = await contract.checkIn();
 
         setPendingTx(tx.hash);
-        setCheckInMessage(
-          "Transaction submitted. Waiting for confirmation..."
-        );
+        setCheckInMessage("Transaction submitted. Waiting for confirmation...");
 
         const receipt = await tx.wait();
 
@@ -840,11 +960,9 @@ export default function App() {
 
       startGame();
     } catch (error) {
-      console.error("Daily check-in error:", error);
+      console.error(error);
       setWalletError(getErrorMessage(error));
-      setCheckInMessage(
-        "Game not started. Check-in was not completed."
-      );
+      setCheckInMessage("Game not started. Check-in was not completed.");
     } finally {
       startingRef.current = false;
       setStarting(false);
@@ -857,7 +975,7 @@ export default function App() {
     startGame,
   ]);
 
-  // Double Jump
+  // Double jump
   const jump = useCallback(() => {
     if (status === "ready" || status === "over") {
       handleStart();
@@ -865,16 +983,41 @@ export default function App() {
     }
 
     const game = gameRef.current;
-    if (!game || status !== "playing" || game.ended) return;
+
+    if (!game || game.ended || status !== "playing") return;
 
     if (game.player.jumps < 2) {
       game.player.vy =
         game.player.jumps === 0 ? -12.5 : -11.5;
 
       game.player.grounded = false;
-      game.player.jumps++;
+      game.player.jumps += 1;
     }
   }, [status, handleStart]);
+
+  // Shooting
+  const shoot = useCallback((event) => {
+    if (event) event.preventDefault();
+
+    const game = gameRef.current;
+
+    if (!game || game.ended || status !== "playing") return;
+
+    const currentTime = performance.now();
+
+    if (currentTime - game.lastShot < FIRE_COOLDOWN) return;
+
+    game.lastShot = currentTime;
+
+    game.bullets.push({
+      x: game.player.x + PLAYER_W,
+      y: game.player.y + 21,
+      w: 18,
+      h: 5,
+      speed: 12,
+      hit: false,
+    });
+  }, [status]);
 
   // Keyboard
   useEffect(() => {
@@ -883,18 +1026,28 @@ export default function App() {
         event.preventDefault();
         if (!event.repeat) jump();
       }
-
-      if (event.code === "Enter" && status !== "playing") {
-        event.preventDefault();
-        handleStart();
-      }
     };
 
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [jump, handleStart, status]);
 
-  // ---------- Game engine ----------
+    return () => window.removeEventListener("keydown", onKey);
+  }, [jump]);
+
+  // Prevent right-click menu on canvas
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const preventMenu = (event) => event.preventDefault();
+
+    canvas.addEventListener("contextmenu", preventMenu);
+
+    return () => {
+      canvas.removeEventListener("contextmenu", preventMenu);
+    };
+  }, []);
+
+  // ---------------- GAME ENGINE ----------------
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -902,45 +1055,8 @@ export default function App() {
     const ctx = canvas.getContext("2d");
     let raf;
 
-    const drawBackground = () => {
-      const bg = ctx.createLinearGradient(0, 0, 0, H);
-      bg.addColorStop(0, "#0b2450");
-      bg.addColorStop(1, "#071126");
-
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, W, H);
-
-      // Cyber grid
-      ctx.strokeStyle = "rgba(80,150,255,.10)";
-      ctx.lineWidth = 1;
-
-      for (let x = 0; x < W; x += 36) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, H);
-        ctx.stroke();
-      }
-
-      for (let y = 30; y < H; y += 36) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(W, y);
-        ctx.stroke();
-      }
-
-      // Ground
-      ctx.fillStyle = "#132b50";
-      ctx.fillRect(0, H - 40, W, 40);
-
-      ctx.fillStyle = "#2d83ff";
-      ctx.shadowBlur = 12;
-      ctx.shadowColor = "#2d83ff";
-      ctx.fillRect(0, H - 42, W, 2);
-      ctx.shadowBlur = 0;
-    };
-
     const drawOverlay = () => {
-      ctx.fillStyle = "rgba(3,10,25,.55)";
+      ctx.fillStyle = "rgba(3,10,25,.58)";
       ctx.fillRect(0, 0, W, H);
 
       ctx.textAlign = "center";
@@ -958,8 +1074,8 @@ export default function App() {
 
       ctx.fillText(
         status === "over"
-          ? "Tap restart or press space to try again"
-          : "Double jump. Dodge the cyber enemies.",
+          ? "Collect more Base tokens next run"
+          : "Jump to collect Base tokens. Shoot enemies.",
         W / 2,
         204
       );
@@ -968,7 +1084,7 @@ export default function App() {
     const draw = (timestamp) => {
       const game = gameRef.current;
 
-      drawBackground();
+      drawBackground(ctx);
 
       if (game && status === "playing" && !game.ended) {
         const delta = game.lastTime
@@ -980,7 +1096,6 @@ export default function App() {
 
         game.speed = getGameSpeed(game.score);
         const speed = game.speed * delta;
-
         const player = game.player;
 
         // Player physics
@@ -994,56 +1109,57 @@ export default function App() {
           player.jumps = 0;
         }
 
-        // Expire powerups
         if (timestamp >= player.shieldUntil) {
           player.shield = false;
         }
 
-        // Spawn obstacles
+        // Spawn objects
         game.spawn -= delta;
 
         if (game.spawn <= 0) {
           spawnObstacle(game);
         }
 
-        // Spawn coins
         game.coinSpawn -= delta;
 
         if (game.coinSpawn <= 0) {
           spawnCoin(game);
-          game.coinSpawn = 45 + Math.random() * 45;
+          game.coinSpawn = 40 + Math.random() * 45;
         }
 
-        // Spawn powerups less frequently
         game.powerupSpawn -= delta;
 
         if (game.powerupSpawn <= 0) {
           spawnPowerUp(game);
         }
 
-        // Move obstacles
-        game.obstacles.forEach((obstacle) => {
-          obstacle.x -= speed;
+        // Move enemies
+        game.obstacles.forEach((o) => {
+          o.x -= speed * (o.speedFactor || 1);
 
-          if (obstacle.type === "mine") {
-            obstacle.rotation += 0.055 * delta;
+          if (o.type === "mine") {
+            o.rotation += 0.055 * delta;
           }
 
-          if (obstacle.type === "drone") {
-            obstacle.phase += 0.055 * delta;
-            obstacle.y =
-              obstacle.baseY + Math.sin(obstacle.phase) * 7;
+          if (
+            o.type === "drone" ||
+            o.type === "armoredDrone" ||
+            o.type === "hunter"
+          ) {
+            o.phase += 0.055 * delta;
+            o.y = o.baseY + Math.sin(o.phase) * 9;
           }
 
-          if (obstacle.type === "bot") {
-            obstacle.phase += 0.07 * delta;
-          }
-
-          if (obstacle.type === "laser") {
-            obstacle.phase += 0.09 * delta;
+          if (
+            o.type === "bot" ||
+            o.type === "fastbot" ||
+            o.type === "laser"
+          ) {
+            o.phase += 0.07 * delta;
           }
         });
 
+        // Move coins and powerups
         game.coins.forEach((coin) => {
           coin.x -= speed;
           coin.spin += 0.12 * delta;
@@ -1054,19 +1170,64 @@ export default function App() {
           powerup.phase += 0.07 * delta;
         });
 
-        game.obstacles = game.obstacles.filter(
-          (obstacle) => obstacle.x + obstacle.w > -20
+        // Move bullets
+        game.bullets.forEach((bullet) => {
+          bullet.x += bullet.speed * delta;
+        });
+
+        // Bullet hits enemies
+        for (const bullet of game.bullets) {
+          if (bullet.hit) continue;
+
+          for (const enemy of game.obstacles) {
+            if (
+              ![
+                "bot",
+                "fastbot",
+                "drone",
+                "armoredDrone",
+                "hunter",
+              ].includes(enemy.type)
+            ) {
+              continue;
+            }
+
+            if (enemy.x < 0 || enemy.w <= 0) continue;
+
+            const bulletBox = {
+              x: bullet.x,
+              y: bullet.y,
+              w: bullet.w,
+              h: bullet.h,
+            };
+
+            const enemyBox = {
+              x: enemy.x + 3,
+              y: enemy.y + 3,
+              w: enemy.w - 6,
+              h: enemy.h - 6,
+            };
+
+            if (overlaps(bulletBox, enemyBox)) {
+              bullet.hit = true;
+              enemy.hp -= 1;
+
+              // Destroyed enemies give no score.
+              if (enemy.hp <= 0) {
+                enemy.x = -100;
+                enemy.w = 0;
+              }
+
+              break;
+            }
+          }
+        }
+
+        game.bullets = game.bullets.filter(
+          (bullet) => !bullet.hit && bullet.x < W + 30
         );
 
-        game.coins = game.coins.filter(
-          (coin) => coin.x + coin.r > -20
-        );
-
-        game.powerups = game.powerups.filter(
-          (powerup) => powerup.x + powerup.r > -20
-        );
-
-        // Player collision box
+        // Player collision
         const playerBox = {
           x: player.x + 5,
           y: player.y + 4,
@@ -1074,43 +1235,40 @@ export default function App() {
           h: PLAYER_H - 8,
         };
 
-        // Obstacle collision
-        for (const obstacle of game.obstacles) {
-          let hitBox;
+        for (const o of game.obstacles) {
+          if (o.x < 0 || o.w <= 0) continue;
 
-          if (obstacle.type === "mine") {
-            hitBox = {
-              x: obstacle.x + 4,
-              y: obstacle.y + 4,
-              w: obstacle.w - 8,
-              h: obstacle.h - 8,
+          let enemyBox;
+
+          if (o.type === "mine") {
+            enemyBox = {
+              x: o.x + 4,
+              y: o.y + 4,
+              w: o.w - 8,
+              h: o.h - 8,
             };
-          } else if (obstacle.type === "laser") {
-            hitBox = {
-              x: obstacle.x,
-              y: obstacle.y - 2,
-              w: obstacle.w,
-              h: obstacle.h + 4,
+          } else if (o.type === "laser") {
+            enemyBox = {
+              x: o.x,
+              y: o.y - 2,
+              w: o.w,
+              h: o.h + 4,
             };
           } else {
-            hitBox = {
-              x: obstacle.x + 3,
-              y: obstacle.y + 3,
-              w: obstacle.w - 6,
-              h: obstacle.h - 6,
+            enemyBox = {
+              x: o.x + 3,
+              y: o.y + 3,
+              w: o.w - 6,
+              h: o.h - 6,
             };
           }
 
-          if (rectsOverlap(playerBox, hitBox)) {
+          if (overlaps(playerBox, enemyBox)) {
             if (player.shield) {
               player.shield = false;
               player.shieldUntil = 0;
-
-              // Remove the obstacle that consumed the shield.
-              obstacle.x = -100;
-              obstacle.w = 0;
-
-              game.score += 25;
+              o.x = -100;
+              o.w = 0;
             } else {
               finishRun();
               break;
@@ -1118,7 +1276,8 @@ export default function App() {
           }
         }
 
-        // Coin collection
+        // Collect Base coins:
+        // ONLY while the robot is airborne.
         for (const coin of game.coins) {
           if (coin.taken) continue;
 
@@ -1127,25 +1286,25 @@ export default function App() {
             player.y + PLAYER_H / 2 - coin.y
           );
 
-          const magnetActive =
-            timestamp < player.magnetUntil;
+          const airborne = !player.grounded && player.jumps > 0;
+          const magnetActive = timestamp < player.magnetUntil;
 
-          if (distance < (magnetActive ? 125 : 25)) {
-            if (magnetActive && distance > 25) {
-              const dx = player.x + PLAYER_W / 2 - coin.x;
-              const dy = player.y + PLAYER_H / 2 - coin.y;
-              const length = Math.max(1, Math.hypot(dx, dy));
+          if (magnetActive && distance < 145 && distance > 20) {
+            const dx = player.x + PLAYER_W / 2 - coin.x;
+            const dy = player.y + PLAYER_H / 2 - coin.y;
+            const length = Math.max(1, Math.hypot(dx, dy));
 
-              coin.x += (dx / length) * 4 * delta;
-              coin.y += (dy / length) * 4 * delta;
-            } else {
-              coin.taken = true;
-              game.score += 100;
-            }
+            coin.x += (dx / length) * 4 * delta;
+            coin.y += (dy / length) * 4 * delta;
+          }
+
+          if (airborne && distance < 28) {
+            coin.taken = true;
+            game.score += COIN_SCORE;
           }
         }
 
-        // Powerup collection
+        // Collect powerups
         for (const powerup of game.powerups) {
           if (powerup.taken) continue;
 
@@ -1165,36 +1324,61 @@ export default function App() {
             if (powerup.type === "magnet") {
               player.magnetUntil = timestamp + POWERUP_DURATION;
             }
-
-            game.score += 50;
           }
         }
 
-        // Passive score
-        game.score += 0.18 * delta;
+        // Remove offscreen objects
+        game.obstacles = game.obstacles.filter(
+          (o) => o.x + o.w > -30
+        );
 
-        if (game.frame % 8 === 0) {
+        game.coins = game.coins.filter(
+          (coin) => !coin.taken && coin.x + coin.r > -30
+        );
+
+        game.powerups = game.powerups.filter(
+          (p) => !p.taken && p.x + p.r > -30
+        );
+
+        // No passive score.
+        // No kill score.
+        // No survival score.
+        // Score comes ONLY from airborne Base coin collection.
+
+        if (game.frame % 5 === 0) {
           setScore(Math.floor(game.score));
         }
       }
 
-      // Draw all entities
       if (game) {
         game.coins.forEach((coin) => drawCoin(ctx, coin));
+
         game.powerups.forEach((powerup) =>
           drawPowerUp(ctx, powerup)
         );
 
-        game.obstacles.forEach((obstacle) => {
-          if (obstacle.type === "mine") drawMine(ctx, obstacle);
-          if (obstacle.type === "bot") drawBot(ctx, obstacle);
-          if (obstacle.type === "laser") drawLaser(ctx, obstacle);
-          if (obstacle.type === "drone") drawDrone(ctx, obstacle);
+        game.obstacles.forEach((o) => {
+          if (o.type === "mine") drawMine(ctx, o);
+
+          if (o.type === "bot" || o.type === "fastbot") {
+            drawBot(ctx, o);
+          }
+
+          if (o.type === "laser") drawLaser(ctx, o);
+
+          if (
+            o.type === "drone" ||
+            o.type === "armoredDrone" ||
+            o.type === "hunter"
+          ) {
+            drawDrone(ctx, o);
+          }
         });
+
+        game.bullets.forEach((bullet) => drawBullet(ctx, bullet));
 
         drawPlayer(ctx, game.player, timestamp);
 
-        // Active powerup indicators
         if (status === "playing") {
           ctx.font = "bold 11px system-ui";
           ctx.textAlign = "left";
@@ -1209,21 +1393,21 @@ export default function App() {
             ctx.fillText("MAGNET ACTIVE", 18, 42);
           }
 
-          // Difficulty label
-          const difficulty = getDifficulty(game.score);
+          ctx.textAlign = "right";
+          ctx.fillStyle = "#8ab9f7";
+
+          const s = game.score;
           const level =
-            difficulty < 0.14
+            s < 250
               ? "LEVEL 1"
-              : difficulty < 0.32
+              : s < 750
               ? "LEVEL 2"
-              : difficulty < 0.55
+              : s < 1200
               ? "LEVEL 3"
-              : difficulty < 0.8
+              : s < 1800
               ? "LEVEL 4"
               : "MAX LEVEL";
 
-          ctx.textAlign = "right";
-          ctx.fillStyle = "#8ab9f7";
           ctx.fillText(level, W - 18, 24);
         }
       } else {
@@ -1251,7 +1435,6 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [status, finishRun]);
 
-  // Cooldown
   const remainingSeconds = checkInInfo?.nextCheckInAt
     ? Math.max(
         0,
@@ -1279,7 +1462,6 @@ export default function App() {
           {wallet ? (
             <div className="wallet-connected">
               <span className="wallet-indicator" />
-
               <span className="wallet-address">
                 {wallet.slice(0, 6)}...{wallet.slice(-4)}
               </span>
@@ -1287,7 +1469,7 @@ export default function App() {
               <button
                 className="wallet-disconnect"
                 onClick={disconnectWallet}
-                title="Disconnect from Base Rush"
+                title="Disconnect"
               >
                 ×
               </button>
@@ -1359,9 +1541,7 @@ export default function App() {
           </p>
         ) : !checkInInfo ? (
           <p className="checkin-description">
-            {walletError
-              ? "Waiting for Base Mainnet connection..."
-              : "Reading your onchain check-in status..."}
+            Reading your onchain check-in status...
           </p>
         ) : checkInInfo.canCheckIn ? (
           <div className="checkin-status available">
@@ -1407,13 +1587,13 @@ export default function App() {
           RUN THE <em>BASE</em>.
         </h1>
 
-        <p>Collect blue. Dodge red. Beat your best.</p>
+        <p>Jump for Base. Fight the machines. Beat your best.</p>
       </section>
 
       <section className="game-shell">
         <div className="stats">
           <div>
-            <small>SCORE</small>
+            <small>BASE TOKENS COLLECTED</small>
             <strong>{score.toLocaleString()}</strong>
           </div>
 
@@ -1430,12 +1610,20 @@ export default function App() {
           ref={canvasRef}
           width={W}
           height={H}
-          onPointerDown={jump}
-          aria-label="Base Rush cyber arcade. Tap or press space to jump."
+          onContextMenu={(event) => event.preventDefault()}
+          onPointerDown={(event) => {
+            if (event.button === 2) {
+              shoot(event);
+              return;
+            }
+
+            jump();
+          }}
+          aria-label="Base Rush game"
         />
 
         <div className="controls">
-          <span>SPACE / ↑ TO JUMP</span>
+          <span>SPACE / ↑ JUMP</span>
 
           <button
             onClick={status === "playing" ? finishRun : handleStart}
@@ -1457,15 +1645,20 @@ export default function App() {
             )}
           </button>
 
-          <span>DOUBLE JUMP ENABLED</span>
+          <span>RIGHT CLICK TO SHOOT</span>
         </div>
 
-        <button className="mobile-jump" onClick={jump}>
-          <ArrowUp size={18} /> JUMP
-        </button>
+        <div className="mobile-game-controls">
+          <button onClick={jump}>
+            <ArrowUp size={18} /> JUMP
+          </button>
+
+          <button onClick={shoot}>
+            <Crosshair size={18} /> FIRE
+          </button>
+        </div>
       </section>
 
-      {/* Powerup legend */}
       <section className="powerup-legend">
         <div>
           <Shield size={16} />
@@ -1476,11 +1669,18 @@ export default function App() {
         <div>
           <Magnet size={16} />
           <span>MAGNET</span>
-          <small>Attracts blue coins</small>
+          <small>Attracts Base tokens</small>
         </div>
       </section>
 
-      {/* Leaderboard */}
+      <section className="score-rules">
+        <strong>HOW TO SCORE</strong>
+        <p>
+          +100 points for every Base token collected while jumping.
+          No points for kills or survival time.
+        </p>
+      </section>
+
       <section className="leaderboard-section">
         <button
           className="leaderboard-toggle"
@@ -1539,7 +1739,7 @@ export default function App() {
 
       <footer>
         <span>
-          BASE RUSH <b>0.5.0</b>
+          BASE RUSH <b>0.6.0</b>
         </span>
 
         <span>
