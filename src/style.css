@@ -16,3 +16,128 @@ button{border:0;border-radius:9px;background:#2878ef;color:#fff;padding:11px 17p
 button:hover{background:#438fff;transform:translateY(-1px)}.mobile-jump{display:none;width:100%;justify-content:center;margin-top:12px}
 footer{max-width:780px;margin:20px auto 0;display:flex;justify-content:space-between;color:#557198;font-size:9px;letter-spacing:1.2px}footer b{color:#8ab9f7;font-weight:500;margin-left:6px}
 @media(max-width:600px){.page{padding:18px 13px}.hero{padding:36px 0 22px}h1{letter-spacing:-2px}.controls>span{display:none}.controls{justify-content:center}.mobile-jump{display:flex}.game-shell{padding:9px}.stats{padding:7px 5px 12px}footer{font-size:8px}}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.wallet-area {
+  position: relative;
+}
+
+.wallet-button {
+  background: #286fe8;
+  border: 1px solid #5595ff;
+  padding: 10px 13px;
+  border-radius: 10px;
+  color: white;
+  font-weight: 700;
+  font-size: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.wallet-menu {
+  position: absolute;
+  top: calc(100% + 9px);
+  right: 0;
+  z-index: 20;
+  min-width: 190px;
+  padding: 7px;
+  border: 1px solid #345987;
+  border-radius: 12px;
+  background: #0c1c36;
+  box-shadow: 0 15px 40px #0009;
+}
+
+.wallet-option {
+  width: 100%;
+  justify-content: flex-start;
+  background: transparent;
+  box-shadow: none;
+  padding: 12px;
+  font-size: 12px;
+}
+
+.wallet-option:hover {
+  background: #1b3964;
+  transform: none;
+}
+
+.wallet-empty {
+  padding: 12px;
+  color: #a9c8f5;
+  font-size: 11px;
+  line-height: 1.8;
+}
+
+.wallet-connected {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid #286fe8;
+  border-radius: 10px;
+  padding: 7px 10px;
+  background: #10264a;
+  color: #dceaff;
+  font-size: 11px;
+}
+
+.wallet-indicator {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 9px #4ade80;
+}
+
+.wallet-disconnect {
+  padding: 2px 6px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 18px;
+}
+
+.wallet-error {
+  max-width: 780px;
+  margin: 12px auto;
+  padding: 10px 14px;
+  border: 1px solid #9c3d57;
+  border-radius: 9px;
+  background: #351827;
+  color: #ffc0cf;
+  font-size: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.wallet-error button {
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 6px;
+}
+
+@media (max-width: 600px) {
+  .topbar-right {
+    gap: 9px;
+  }
+
+  .network {
+    display: none;
+  }
+
+  .wallet-button {
+    padding: 9px 10px;
+    font-size: 9px;
+  }
+
+  .wallet-connected {
+    font-size: 10px;
+    padding: 6px 8px;
+  }
+}
