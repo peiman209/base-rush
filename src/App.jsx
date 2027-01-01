@@ -219,10 +219,7 @@ export default function App() {
         "accountsChanged",
         onAccountsChanged
       );
-      walletProvider.removeListener?.(
-        "chainChanged",
-        onChainChanged
-      );
+      walletProvider.removeListener?.("chainChanged", onChainChanged);
     };
   }, [walletProvider]);
 
@@ -399,6 +396,7 @@ export default function App() {
         y: H - 82,
         vy: 0,
         grounded: true,
+        jumps: 0,
       },
       obstacles: [],
       coins: [],
@@ -451,18 +449,18 @@ export default function App() {
         signer
       );
 
-      // Check the actual contract state
       const allowed = await contract.canCheckIn(wallet);
 
       if (allowed) {
         setCheckInLoading(true);
         setCheckInMessage("Waiting for your daily check-in...");
 
-        // This is the real Base Mainnet transaction
         const tx = await contract.checkIn();
 
         setPendingTx(tx.hash);
-        setCheckInMessage("Transaction submitted. Waiting for confirmation...");
+        setCheckInMessage(
+          "Transaction submitted. Waiting for confirmation..."
+        );
 
         const receipt = await tx.wait();
 
@@ -481,14 +479,14 @@ export default function App() {
         await refreshCheckInStatus(wallet, walletProvider);
       }
 
-      // Start only after the transaction succeeds or an existing
-      // daily check-in is confirmed by the contract.
       startGame();
     } catch (error) {
       console.error("Daily check-in error:", error);
 
       setWalletError(getErrorMessage(error));
-      setCheckInMessage("Game not started. Check-in was not completed.");
+      setCheckInMessage(
+        "Game not started. Check-in was not completed."
+      );
     } finally {
       startingRef.current = false;
       setStarting(false);
@@ -502,7 +500,7 @@ export default function App() {
     startGame,
   ]);
 
-  // Jump
+  // DOUBLE JUMP
   const jump = useCallback(() => {
     if (status === "ready" || status === "over") {
       handleStart();
@@ -511,9 +509,20 @@ export default function App() {
 
     const game = gameRef.current;
 
-    if (status === "playing" && game?.player.grounded) {
-      game.player.vy = -12.5;
+    if (!game || status !== "playing") return;
+
+    // Maximum two jumps before landing
+    if (game.player.jumps < 2) {
+      if (game.player.jumps === 0) {
+        // First jump
+        game.player.vy = -12.5;
+      } else {
+        // Second jump in the air
+        game.player.vy = -11.5;
+      }
+
       game.player.grounded = false;
+      game.player.jumps++;
     }
   }, [status, handleStart]);
 
@@ -594,6 +603,9 @@ export default function App() {
           game.player.y = H - 82;
           game.player.vy = 0;
           game.player.grounded = true;
+
+          // Reset double jump after landing
+          game.player.jumps = 0;
         }
 
         // Spawn obstacles
