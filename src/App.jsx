@@ -3,6 +3,7 @@ import { BrowserProvider, Contract } from "ethers";
 import {
   ArrowUp, Play, RotateCcw, Trophy, Zap, Wallet, ChevronDown,
   Clock, CheckCircle, ExternalLink, Shield, Magnet, Crosshair,
+  Maximize2, Minimize2,
 } from "lucide-react";
 
 const W = 720;
@@ -252,7 +253,7 @@ function spawnTurret(game) {
     fireRate: stats.fireRate,
     fireTimer: 55 + Math.random() * 45,
 
-    // ENEMY BULLET SPEED DOUBLED
+    // Turret bullet speed remains unchanged.
     bulletSpeed: stats.bulletSpeed * 2,
 
     dead: false,
@@ -280,8 +281,8 @@ function spawnBoss(game) {
     fireTimer: 70,
     fireRate: Math.max(28, 75 - stage * 8),
 
-    // BOSS BULLET SPEED DOUBLED
-    bulletSpeed: (4.5 + stage * 0.6) * 2,
+    // Boss bullet speed reduced by 30%.
+    bulletSpeed: (4.5 + stage * 0.6) * 2 * 0.7,
 
     phase: 0,
     dead: false,
@@ -840,6 +841,10 @@ export default function App() {
   const gameRef = useRef(null);
   const startingRef = useRef(false);
 
+  // Fullscreen
+  const gameShellRef = useRef(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
   const [status, setStatus] = useState("ready");
   const [score, setScore] = useState(0);
 
@@ -868,6 +873,38 @@ export default function App() {
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardError, setLeaderboardError] = useState("");
+
+  // Fullscreen state tracking
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(
+        document.fullscreenElement === gameShellRef.current
+      );
+    };
+
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+    };
+  }, []);
+
+  // Fullscreen toggle
+  const toggleFullscreen = useCallback(async () => {
+    const element = gameShellRef.current;
+
+    if (!element) return;
+
+    try {
+      if (document.fullscreenElement === element) {
+        await document.exitFullscreen();
+      } else {
+        await element.requestFullscreen();
+      }
+    } catch (error) {
+      console.error("Fullscreen error:", error);
+    }
+  }, []);
 
   useEffect(() => {
     const detect = () => setProviders(getWalletProviders());
@@ -1251,6 +1288,10 @@ export default function App() {
         event.preventDefault();
         if (!event.repeat) shoot(event);
       }
+
+      if (event.code === "Escape" && document.fullscreenElement) {
+        // Browser handles exiting fullscreen with Escape.
+      }
     };
 
     window.addEventListener("keydown", onKey);
@@ -1268,6 +1309,7 @@ export default function App() {
   }, []);
 
   // ---------------- GAME ENGINE ----------------
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -1923,6 +1965,66 @@ export default function App() {
 
   return (
     <main className="page">
+      <style>{`
+        .game-shell:fullscreen {
+          width: 100vw;
+          height: 100vh;
+          max-width: none;
+          margin: 0;
+          padding: clamp(12px, 3vh, 30px);
+          box-sizing: border-box;
+          display: flex;
+          flex-direction: column;
+          justify-content: center;
+          gap: clamp(10px, 2vh, 22px);
+          background: #050d1c;
+          overflow: auto;
+          border-radius: 0;
+        }
+
+        .game-shell:fullscreen .stats {
+          width: min(100%, 1100px);
+          margin-left: auto;
+          margin-right: auto;
+        }
+
+        .game-shell:fullscreen canvas {
+          display: block;
+          width: min(100%, calc((100vh - 190px) * 1.7142857));
+          height: auto;
+          max-height: calc(100vh - 190px);
+          object-fit: contain;
+          margin: 0 auto;
+        }
+
+        .game-shell:fullscreen .controls,
+        .game-shell:fullscreen .mobile-game-controls {
+          width: min(100%, 1100px);
+          margin-left: auto;
+          margin-right: auto;
+        }
+
+        .fullscreen-button {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
+          white-space: nowrap;
+        }
+
+        @media (max-width: 600px) {
+          .game-shell:fullscreen {
+            padding: 8px;
+            gap: 12px;
+          }
+
+          .game-shell:fullscreen canvas {
+            width: 100%;
+            max-height: calc(100vh - 150px);
+          }
+        }
+      `}</style>
+
       <header className="topbar">
         <a className="brand" href="#">
           <span className="base-mark">—</span> BASE RUSH
@@ -2064,7 +2166,7 @@ export default function App() {
         <p>Jump for Base. Fight the machines. Beat your best.</p>
       </section>
 
-      <section className="game-shell">
+      <section className="game-shell" ref={gameShellRef}>
         <div className="stats">
           <div>
             <small>SCORE</small>
@@ -2114,6 +2216,25 @@ export default function App() {
               <>
                 <Play size={16} fill="currentColor" />
                 {status === "over" ? "PLAY AGAIN" : "START GAME"}
+              </>
+            )}
+          </button>
+
+          <button
+            className="fullscreen-button"
+            onClick={toggleFullscreen}
+            type="button"
+            title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          >
+            {isFullscreen ? (
+              <>
+                <Minimize2 size={16} />
+                EXIT FULLSCREEN
+              </>
+            ) : (
+              <>
+                <Maximize2 size={16} />
+                FULLSCREEN
               </>
             )}
           </button>
