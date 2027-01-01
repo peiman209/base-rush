@@ -67,7 +67,6 @@ function getDifficulty(score) {
   return Math.min(1, score / 2000);
 }
 
-// Difficulty is now controlled by stage.
 function getMaxEnemies(stage) {
   if (stage <= 1) return 1;
   if (stage === 2) return 2;
@@ -146,7 +145,6 @@ function spawnObstacle(game) {
   if (score >= 1800) types.push("armoredDrone");
   if (score >= 2500) types.push("hunter");
 
-  // Restrict enemy variety in the first stages.
   if (game.stage === 1) {
     types.splice(2);
   } else if (game.stage === 2) {
@@ -253,7 +251,10 @@ function spawnTurret(game) {
     reward: stats.reward,
     fireRate: stats.fireRate,
     fireTimer: 55 + Math.random() * 45,
-    bulletSpeed: stats.bulletSpeed,
+
+    // ENEMY BULLET SPEED DOUBLED
+    bulletSpeed: stats.bulletSpeed * 2,
+
     dead: false,
     phase: Math.random() * 6,
   });
@@ -278,7 +279,10 @@ function spawnBoss(game) {
     reward: 1000 + stage * 500,
     fireTimer: 70,
     fireRate: Math.max(28, 75 - stage * 8),
-    bulletSpeed: 4.5 + stage * 0.6,
+
+    // BOSS BULLET SPEED DOUBLED
+    bulletSpeed: (4.5 + stage * 0.6) * 2,
+
     phase: 0,
     dead: false,
     attackMode: 0,
