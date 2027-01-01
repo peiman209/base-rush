@@ -1,5 +1,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { BrowserProvider, Contract } from "ethers";
 import {
   ArrowUp,
   Play,
@@ -8,13 +9,27 @@ import {
   Zap,
   Wallet,
   ChevronDown,
+  Clock,
+  CheckCircle,
+  ExternalLink,
 } from "lucide-react";
 
 const W = 720;
 const H = 420;
 const PLAYER_W = 34;
 const PLAYER_H = 42;
+
 const BASE_CHAIN_ID = "0x2105";
+const CONTRACT_ADDRESS =
+  "0xeA369f02039412D0178EB21f048FAadf0Df5C514";
+
+const CONTRACT_ABI = [
+  "function checkIn() external",
+  "function canCheckIn(address player) external view returns (bool)",
+  "function lastCheckIn(address player) external view returns (uint256)",
+  "function CHECK_IN_INTERVAL() external view returns (uint256)",
+  "event DailyCheckIn(address indexed player, uint256 timestamp)",
+];
 
 function getWalletProviders() {
   if (typeof window === "undefined" || !window.ethereum) return [];
@@ -30,9 +45,35 @@ function getWalletProviders() {
     }));
 }
 
+function formatTime(seconds) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = seconds % 60;
+
+  return [
+    String(hours).padStart(2, "0"),
+    String(minutes).padStart(2, "0"),
+    String(secs).padStart(2, "0"),
+  ].join(":");
+}
+
+function getErrorMessage(error) {
+  if (error?.code === 4001 || error?.code === "ACTION_REJECTED") {
+    return "Transaction was rejected in your wallet.";
+  }
+
+  return (
+    error?.shortMessage ||
+    error?.reason ||
+    error?.message ||
+    "Something went wrong."
+  );
+}
+
 export default function App() {
   const canvasRef = useRef(null);
   const gameRef = useRef(null);
+  const startingRef = useRef(false);
 
   const [status, setStatus] = useState("ready");
   const [score, setScore] = useState(0);
@@ -45,7 +86,7 @@ export default function App() {
     }
   });
 
-  // Wallet state
+  // Wallet
   const [wallet, setWallet] = useState("");
   const [walletProvider, setWalletProvider] = useState(null);
   const [walletName, setWalletName] = useState("");
@@ -53,18 +94,25 @@ export default function App() {
   const [walletMenu, setWalletMenu] = useState(false);
   const [providers, setProviders] = useState([]);
 
-  // Leaderboard state
+  // Onchain check-in
+  const [checkInInfo, setCheckInInfo] = useState(null);
+  const [checkInLoading, setCheckInLoading] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [pendingTx, setPendingTx] = useState("");
+  const [checkInMessage, setCheckInMessage] = useState("");
+  const [now, setNow] = useState(Date.now());
+
+  // Leaderboard
   const [leaderboard, setLeaderboard] = useState([]);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardError, setLeaderboardError] = useState("");
 
-  // Detect available wallets
+  // Wallet detection
   useEffect(() => {
     const detect = () => setProviders(getWalletProviders());
 
     detect();
-
     window.addEventListener("ethereum#initialized", detect);
 
     return () => {
@@ -72,16 +120,90 @@ export default function App() {
     };
   }, []);
 
-  // Wallet account and network listeners
+  // Countdown clock
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Refresh wallet check-in status
+  const refreshCheckInStatus = useCallback(
+    async (account = wallet, selectedProvider = walletProvider) => {
+      if (!account || !selectedProvider) {
+        setCheckInInfo(null);
+        return;
+      }
+
+      try {
+        const chainId = await selectedProvider.request({
+          method: "eth_chainId",
+        });
+
+        if (chainId !== BASE_CHAIN_ID) {
+          setCheckInInfo(null);
+          setWalletError("Please switch to Base Mainnet.");
+          return;
+        }
+
+        const browserProvider = new BrowserProvider(selectedProvider);
+        const contract = new Contract(
+          CONTRACT_ADDRESS,
+          CONTRACT_ABI,
+          browserProvider
+        );
+
+        const [allowed, last, interval] = await Promise.all([
+          contract.canCheckIn(account),
+          contract.lastCheckIn(account),
+          contract.CHECK_IN_INTERVAL(),
+        ]);
+
+        const lastTimestamp = Number(last);
+        const intervalSeconds = Number(interval);
+
+        setCheckInInfo({
+          canCheckIn: Boolean(allowed),
+          lastCheckIn: lastTimestamp,
+          nextCheckInAt:
+            lastTimestamp > 0
+              ? (lastTimestamp + intervalSeconds) * 1000
+              : 0,
+        });
+
+        setWalletError("");
+      } catch (error) {
+        console.error("Check-in status error:", error);
+        setCheckInInfo(null);
+        setWalletError(
+          "Could not read the Base Rush contract. Please try again."
+        );
+      }
+    },
+    [wallet, walletProvider]
+  );
+
+  // Wallet listeners
   useEffect(() => {
     if (!walletProvider) return;
 
     const onAccountsChanged = (accounts) => {
-      setWallet(accounts?.[0] || "");
+      const account = accounts?.[0] || "";
+
+      setWallet(account);
+      setCheckInInfo(null);
+      setCheckInMessage("");
+      setPendingTx("");
       setWalletError("");
+
+      if (!account) {
+        setWalletProvider(null);
+        setWalletName("");
+      }
     };
 
     const onChainChanged = (chainId) => {
+      setCheckInInfo(null);
+
       if (chainId !== BASE_CHAIN_ID) {
         setWalletError("Please switch to Base Mainnet.");
       } else {
@@ -93,11 +215,27 @@ export default function App() {
     walletProvider.on?.("chainChanged", onChainChanged);
 
     return () => {
-      walletProvider.removeListener?.("accountsChanged", onAccountsChanged);
-      walletProvider.removeListener?.("chainChanged", onChainChanged);
+      walletProvider.removeListener?.(
+        "accountsChanged",
+        onAccountsChanged
+      );
+      walletProvider.removeListener?.(
+        "chainChanged",
+        onChainChanged
+      );
     };
   }, [walletProvider]);
 
+  // Load onchain status after wallet connection
+  useEffect(() => {
+    if (wallet && walletProvider) {
+      refreshCheckInStatus(wallet, walletProvider);
+    } else {
+      setCheckInInfo(null);
+    }
+  }, [wallet, walletProvider, refreshCheckInStatus]);
+
+  // Connect wallet
   const connectWallet = async (selected) => {
     try {
       setWalletError("");
@@ -107,7 +245,7 @@ export default function App() {
         method: "eth_requestAccounts",
       });
 
-      if (!accounts || !accounts.length) {
+      if (!accounts?.length) {
         throw new Error("No wallet account was selected.");
       }
 
@@ -125,17 +263,19 @@ export default function App() {
           if (switchError.code === 4902) {
             await selected.provider.request({
               method: "wallet_addEthereumChain",
-              params: [{
-                chainId: BASE_CHAIN_ID,
-                chainName: "Base",
-                nativeCurrency: {
-                  name: "Ether",
-                  symbol: "ETH",
-                  decimals: 18,
+              params: [
+                {
+                  chainId: BASE_CHAIN_ID,
+                  chainName: "Base",
+                  nativeCurrency: {
+                    name: "Ether",
+                    symbol: "ETH",
+                    decimals: 18,
+                  },
+                  rpcUrls: ["https://mainnet.base.org"],
+                  blockExplorerUrls: ["https://basescan.org"],
                 },
-                rpcUrls: ["https://mainnet.base.org"],
-                blockExplorerUrls: ["https://basescan.org"],
-              }],
+              ],
             });
           } else {
             throw switchError;
@@ -151,15 +291,11 @@ export default function App() {
         throw new Error("Please connect to Base Mainnet.");
       }
 
-      setWallet(accounts[0]);
       setWalletProvider(selected.provider);
       setWalletName(selected.name);
+      setWallet(accounts[0]);
     } catch (error) {
-      if (error.code === 4001) {
-        setWalletError("Connection request was rejected.");
-      } else {
-        setWalletError(error.message || "Wallet connection failed.");
-      }
+      setWalletError(getErrorMessage(error));
     }
   };
 
@@ -169,9 +305,12 @@ export default function App() {
     setWalletName("");
     setWalletError("");
     setWalletMenu(false);
+    setCheckInInfo(null);
+    setCheckInMessage("");
+    setPendingTx("");
   };
 
-  // Load leaderboard from Cloudflare Pages Function
+  // Leaderboard API
   const loadLeaderboard = useCallback(async () => {
     setLeaderboardLoading(true);
     setLeaderboardError("");
@@ -186,18 +325,19 @@ export default function App() {
 
       setLeaderboard(data.leaderboard || []);
     } catch (error) {
-      setLeaderboardError(error.message || "Could not load leaderboard.");
+      setLeaderboardError(
+        error.message || "Could not load leaderboard."
+      );
     } finally {
       setLeaderboardLoading(false);
     }
   }, []);
 
-  // Load leaderboard when the app opens
   useEffect(() => {
     loadLeaderboard();
   }, [loadLeaderboard]);
 
-  // Submit final score and finish the run
+  // Save final score
   const finishRun = useCallback(async () => {
     const game = gameRef.current;
 
@@ -217,14 +357,12 @@ export default function App() {
       try {
         localStorage.setItem("base-rush-best", String(next));
       } catch {
-        // Local storage may be unavailable.
+        // Storage may be unavailable.
       }
 
       return next;
     });
 
-    // Playing does not require a wallet.
-    // Only connected players can submit leaderboard scores.
     if (!wallet) return;
 
     try {
@@ -247,12 +385,14 @@ export default function App() {
 
       await loadLeaderboard();
     } catch (error) {
-      setLeaderboardError(error.message || "Score submission failed.");
+      setLeaderboardError(
+        error.message || "Score submission failed."
+      );
     }
   }, [wallet, loadLeaderboard]);
 
-  // Start game
-  const start = useCallback(() => {
+  // Start the actual game
+  const startGame = useCallback(() => {
     gameRef.current = {
       player: {
         x: 92,
@@ -277,10 +417,95 @@ export default function App() {
     setStatus("playing");
   }, []);
 
+  // Check-in transaction before starting
+  const handleStart = useCallback(async () => {
+    if (status === "playing" || startingRef.current) return;
+
+    if (!wallet || !walletProvider) {
+      setWalletError("Connect your wallet to start playing.");
+      setWalletMenu(true);
+      return;
+    }
+
+    startingRef.current = true;
+    setStarting(true);
+    setWalletError("");
+    setCheckInMessage("");
+    setPendingTx("");
+
+    try {
+      const chainId = await walletProvider.request({
+        method: "eth_chainId",
+      });
+
+      if (chainId !== BASE_CHAIN_ID) {
+        throw new Error("Please switch to Base Mainnet first.");
+      }
+
+      const browserProvider = new BrowserProvider(walletProvider);
+      const signer = await browserProvider.getSigner();
+
+      const contract = new Contract(
+        CONTRACT_ADDRESS,
+        CONTRACT_ABI,
+        signer
+      );
+
+      // Check the actual contract state
+      const allowed = await contract.canCheckIn(wallet);
+
+      if (allowed) {
+        setCheckInLoading(true);
+        setCheckInMessage("Waiting for your daily check-in...");
+
+        // This is the real Base Mainnet transaction
+        const tx = await contract.checkIn();
+
+        setPendingTx(tx.hash);
+        setCheckInMessage("Transaction submitted. Waiting for confirmation...");
+
+        const receipt = await tx.wait();
+
+        if (!receipt || receipt.status !== 1) {
+          throw new Error("Check-in transaction failed.");
+        }
+
+        setCheckInMessage("Daily check-in confirmed on Base!");
+
+        await refreshCheckInStatus(wallet, walletProvider);
+      } else {
+        setCheckInMessage(
+          "Your daily check-in is already active. Starting game..."
+        );
+
+        await refreshCheckInStatus(wallet, walletProvider);
+      }
+
+      // Start only after the transaction succeeds or an existing
+      // daily check-in is confirmed by the contract.
+      startGame();
+    } catch (error) {
+      console.error("Daily check-in error:", error);
+
+      setWalletError(getErrorMessage(error));
+      setCheckInMessage("Game not started. Check-in was not completed.");
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
+      setCheckInLoading(false);
+    }
+  }, [
+    status,
+    wallet,
+    walletProvider,
+    refreshCheckInStatus,
+    startGame,
+  ]);
+
   // Jump
   const jump = useCallback(() => {
     if (status === "ready" || status === "over") {
-      start();
+      handleStart();
       return;
     }
 
@@ -290,7 +515,7 @@ export default function App() {
       game.player.vy = -12.5;
       game.player.grounded = false;
     }
-  }, [status, start]);
+  }, [status, handleStart]);
 
   // Keyboard controls
   useEffect(() => {
@@ -302,14 +527,15 @@ export default function App() {
       }
 
       if (event.code === "Enter" && status !== "playing") {
-        start();
+        event.preventDefault();
+        handleStart();
       }
     };
 
     window.addEventListener("keydown", onKey);
 
     return () => window.removeEventListener("keydown", onKey);
-  }, [jump, start, status]);
+  }, [jump, handleStart, status]);
 
   // Game engine
   useEffect(() => {
@@ -384,7 +610,8 @@ export default function App() {
           });
 
           game.spawn =
-            Math.max(48, 92 - game.score / 65) + Math.random() * 35;
+            Math.max(48, 92 - game.score / 65) +
+            Math.random() * 35;
         }
 
         // Spawn coins
@@ -410,12 +637,17 @@ export default function App() {
           coin.spin += 0.12;
         });
 
-        game.obstacles = game.obstacles.filter((o) => o.x + o.w > -5);
-        game.coins = game.coins.filter((c) => c.x + c.r > -5);
+        game.obstacles = game.obstacles.filter(
+          (o) => o.x + o.w > -5
+        );
+
+        game.coins = game.coins.filter(
+          (c) => c.x + c.r > -5
+        );
 
         const player = game.player;
 
-        // Collision detection
+        // Collision
         let collided = false;
 
         for (const obstacle of game.obstacles) {
@@ -567,6 +799,18 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [status, finishRun]);
 
+  // Calculate remaining cooldown
+  const remainingSeconds =
+    checkInInfo?.nextCheckInAt
+      ? Math.max(
+          0,
+          Math.ceil((checkInInfo.nextCheckInAt - now) / 1000)
+        )
+      : 0;
+
+  const canStartWithoutTransaction =
+    checkInInfo && !checkInInfo.canCheckIn && remainingSeconds > 0;
+
   return (
     <main className="page">
       <header className="topbar">
@@ -644,6 +888,64 @@ export default function App() {
         </div>
       )}
 
+      {/* Daily check-in panel */}
+      <section className="checkin-panel">
+        <div className="checkin-heading">
+          <div className="checkin-icon">
+            <Clock size={18} />
+          </div>
+
+          <div>
+            <strong>DAILY ONCHAIN CHECK-IN</strong>
+            <span>One transaction every 24 hours</span>
+          </div>
+        </div>
+
+        {!wallet ? (
+          <p className="checkin-description">
+            Connect your wallet to check in and start your run.
+          </p>
+        ) : !checkInInfo ? (
+          <p className="checkin-description">
+            {walletError
+              ? "Waiting for Base Mainnet connection..."
+              : "Reading your onchain check-in status..."}
+          </p>
+        ) : checkInInfo.canCheckIn ? (
+          <div className="checkin-status available">
+            <CheckCircle size={16} />
+            Daily check-in available. Your next run requires one Base transaction.
+          </div>
+        ) : (
+          <div className="checkin-status active">
+            <CheckCircle size={16} />
+            Daily check-in completed. You can play without another transaction.
+          </div>
+        )}
+
+        {canStartWithoutTransaction && (
+          <div className="checkin-countdown">
+            <span>Next transaction available in</span>
+            <strong>{formatTime(remainingSeconds)}</strong>
+          </div>
+        )}
+
+        {checkInMessage && (
+          <p className="checkin-message">{checkInMessage}</p>
+        )}
+
+        {pendingTx && (
+          <a
+            className="transaction-link"
+            href={`https://basescan.org/tx/${pendingTx}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            View check-in transaction <ExternalLink size={13} />
+          </a>
+        )}
+      </section>
+
       <section className="hero">
         <div className="eyebrow">
           <Zap size={14} /> THE ONCHAIN ARCADE
@@ -684,11 +986,16 @@ export default function App() {
           <span>SPACE / ↑ TO JUMP</span>
 
           <button
-            onClick={status === "playing" ? finishRun : start}
+            onClick={status === "playing" ? finishRun : handleStart}
+            disabled={starting}
           >
             {status === "playing" ? (
               <>
                 <RotateCcw size={16} /> END RUN
+              </>
+            ) : starting ? (
+              <>
+                <Clock size={16} /> PROCESSING...
               </>
             ) : (
               <>
@@ -765,13 +1072,13 @@ export default function App() {
 
       <footer>
         <span>
-          BASE RUSH <b>0.3.0</b>
+          BASE RUSH <b>0.4.0</b>
         </span>
 
         <span>
           {wallet
             ? "WALLET CONNECTED · BASE"
-            : "NO WALLET NEEDED TO PLAY"}
+            : "CONNECT WALLET TO START"}
         </span>
       </footer>
     </main>
