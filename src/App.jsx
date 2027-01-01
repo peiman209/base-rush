@@ -106,17 +106,24 @@ function createGame() {
       shieldUntil: 0,
       magnetUntil: 0,
     },
+
     obstacles: [],
     coins: [],
     powerups: [],
     bullets: [],
+    enemyBullets: [],
+    turrets: [],
     particles: [],
+
     score: 0,
     frame: 0,
     speed: 4.5,
+
     spawn: 65,
     coinSpawn: 45,
     powerupSpawn: 650,
+    turretSpawn: 360,
+
     lastShot: 0,
     lastTime: 0,
     ended: false,
@@ -136,8 +143,7 @@ function spawnObstacle(game) {
   if (score >= 1200) types.push("armoredDrone");
   if (score >= 1700) types.push("hunter");
 
-  let type = types[Math.floor(Math.random() * types.length)];
-
+  const type = types[Math.floor(Math.random() * types.length)];
   const x = W + 30;
 
   if (type === "mine") {
@@ -214,7 +220,6 @@ function spawnObstacle(game) {
     90 - difficulty * 48 + Math.random() * 25
   );
 
-  // Additional enemies in later stages
   if (score >= 1000 && Math.random() < 0.28) {
     game.obstacles.push({
       type: "fastbot",
@@ -227,6 +232,72 @@ function spawnObstacle(game) {
       speedFactor: 1.5,
     });
   }
+}
+
+function getTurretStats(score) {
+  if (score < 500) {
+    return {
+      hp: 5,
+      reward: 250,
+      fireRate: 105,
+      bulletSpeed: 4.2,
+    };
+  }
+
+  if (score < 1000) {
+    return {
+      hp: 10,
+      reward: 500,
+      fireRate: 85,
+      bulletSpeed: 4.8,
+    };
+  }
+
+  if (score < 1600) {
+    return {
+      hp: 15,
+      reward: 750,
+      fireRate: 68,
+      bulletSpeed: 5.4,
+    };
+  }
+
+  return {
+    hp: 20,
+    reward: 1000,
+    fireRate: 52,
+    bulletSpeed: 6,
+  };
+}
+
+function spawnTurret(game) {
+  const active = game.turrets.filter((turret) => !turret.dead);
+
+  const maxTurrets =
+    game.score < 800 ? 1 :
+    game.score < 1800 ? 2 : 3;
+
+  if (active.length >= maxTurrets) return;
+
+  const stats = getTurretStats(game.score);
+
+  const targetX = W - 135 - active.length * 72;
+  const y = GROUND_Y - 95 - Math.random() * 130;
+
+  game.turrets.push({
+    x: W + 70,
+    targetX,
+    y,
+    w: 48,
+    h: 48,
+    hp: stats.hp,
+    maxHp: stats.hp,
+    reward: stats.reward,
+    fireRate: stats.fireRate,
+    fireTimer: 55 + Math.random() * 45,
+    bulletSpeed: stats.bulletSpeed,
+    dead: false,
+  });
 }
 
 function spawnCoin(game) {
@@ -308,7 +379,6 @@ function drawPlayer(ctx, player, now) {
     ctx.stroke();
   }
 
-  // Antenna
   ctx.strokeStyle = "#6bdcff";
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -323,7 +393,6 @@ function drawPlayer(ctx, player, now) {
   ctx.arc(cx, y - 6, 3, 0, Math.PI * 2);
   ctx.fill();
 
-  // Head
   ctx.fillStyle = "#1689e8";
   ctx.strokeStyle = "#75dcff";
   ctx.lineWidth = 2;
@@ -335,14 +404,12 @@ function drawPlayer(ctx, player, now) {
   ctx.fill();
   ctx.stroke();
 
-  // Eyes
   ctx.shadowBlur = 10;
   ctx.shadowColor = "#fff";
   ctx.fillStyle = "#fff";
   ctx.fillRect(x + 9, y + 10, 5, 4);
   ctx.fillRect(x + 22, y + 10, 5, 4);
 
-  // Body
   ctx.shadowBlur = 12;
   ctx.shadowColor = "#1689e8";
   ctx.fillStyle = "#123e70";
@@ -353,13 +420,11 @@ function drawPlayer(ctx, player, now) {
   ctx.fill();
   ctx.stroke();
 
-  // Base inspired chest mark
   ctx.shadowBlur = 0;
   ctx.fillStyle = "#fff";
   ctx.fillRect(x + 12, y + 29, 13, 3);
   ctx.fillRect(x + 12, y + 34, 13, 3);
 
-  // Legs
   ctx.fillStyle = "#55c8ff";
   ctx.fillRect(x + 8, y + 40, 8, 3);
   ctx.fillRect(x + 21, y + 40, 8, 3);
@@ -518,6 +583,72 @@ function drawDrone(ctx, o) {
   ctx.restore();
 }
 
+function drawTurret(ctx, turret) {
+  if (turret.dead) return;
+
+  ctx.save();
+
+  const cx = turret.x + turret.w / 2;
+  const cy = turret.y + turret.h / 2;
+
+  ctx.shadowBlur = 20;
+  ctx.shadowColor = "#ff315d";
+
+  ctx.fillStyle = "#681d38";
+  ctx.strokeStyle = "#ff587e";
+  ctx.lineWidth = 2;
+
+  ctx.beginPath();
+  ctx.roundRect(turret.x, turret.y, turret.w, turret.h, 9);
+  ctx.fill();
+  ctx.stroke();
+
+  // Barrel points toward the player
+  ctx.fillStyle = "#ff7894";
+  ctx.fillRect(turret.x - 12, cy - 5, 20, 10);
+
+  ctx.shadowBlur = 15;
+  ctx.shadowColor = "#ff315d";
+  ctx.fillStyle = "#ff315d";
+
+  ctx.beginPath();
+  ctx.arc(cx + 5, cy, 9, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Health bar
+  const barWidth = 56;
+  const hpPercent = Math.max(0, turret.hp / turret.maxHp);
+
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "rgba(0,0,0,.7)";
+  ctx.fillRect(cx - barWidth / 2, turret.y - 16, barWidth, 7);
+
+  ctx.fillStyle =
+    hpPercent > 0.5
+      ? "#42e8ff"
+      : hpPercent > 0.25
+      ? "#ffbd4a"
+      : "#ff315d";
+
+  ctx.fillRect(
+    cx - barWidth / 2,
+    turret.y - 16,
+    barWidth * hpPercent,
+    7
+  );
+
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 10px Arial";
+  ctx.textAlign = "center";
+  ctx.fillText(
+    `${turret.hp}/${turret.maxHp}`,
+    cx,
+    turret.y - 21
+  );
+
+  ctx.restore();
+}
+
 function drawCoin(ctx, coin) {
   if (coin.taken) return;
 
@@ -584,6 +715,38 @@ function drawBullet(ctx, bullet) {
   ctx.shadowColor = "#54eaff";
   ctx.fillRect(bullet.x, bullet.y, bullet.w, bullet.h);
   ctx.restore();
+}
+
+function drawEnemyBullet(ctx, bullet) {
+  ctx.save();
+
+  ctx.fillStyle = "#ff315d";
+  ctx.shadowBlur = 18;
+  ctx.shadowColor = "#ff315d";
+
+  ctx.beginPath();
+  ctx.arc(
+    bullet.x + bullet.w / 2,
+    bullet.y + bullet.h / 2,
+    bullet.w / 2,
+    0,
+    Math.PI * 2
+  );
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawParticles(ctx, particles) {
+  particles.forEach((particle) => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, particle.life / 35);
+    ctx.fillStyle = "#ff9caf";
+    ctx.shadowBlur = 12;
+    ctx.shadowColor = "#ff315d";
+    ctx.fillRect(particle.x, particle.y, 4, 4);
+    ctx.restore();
+  });
 }
 
 // ---------------- MAIN APP ----------------
@@ -850,7 +1013,6 @@ export default function App() {
     const finalScore = Math.floor(game.score);
 
     setScore(finalScore);
-
     setStatus("over");
 
     setBest((old) => {
@@ -939,7 +1101,9 @@ export default function App() {
         const tx = await contract.checkIn();
 
         setPendingTx(tx.hash);
-        setCheckInMessage("Transaction submitted. Waiting for confirmation...");
+        setCheckInMessage(
+          "Transaction submitted. Waiting for confirmation..."
+        );
 
         const receipt = await tx.wait();
 
@@ -962,7 +1126,9 @@ export default function App() {
     } catch (error) {
       console.error(error);
       setWalletError(getErrorMessage(error));
-      setCheckInMessage("Game not started. Check-in was not completed.");
+      setCheckInMessage(
+        "Game not started. Check-in was not completed."
+      );
     } finally {
       startingRef.current = false;
       setStarting(false);
@@ -1026,12 +1192,17 @@ export default function App() {
         event.preventDefault();
         if (!event.repeat) jump();
       }
+
+      if (event.code === "KeyF" || event.code === "Enter") {
+        event.preventDefault();
+        if (!event.repeat) shoot(event);
+      }
     };
 
     window.addEventListener("keydown", onKey);
 
     return () => window.removeEventListener("keydown", onKey);
-  }, [jump]);
+  }, [jump, shoot]);
 
   // Prevent right-click menu on canvas
   useEffect(() => {
@@ -1074,8 +1245,8 @@ export default function App() {
 
       ctx.fillText(
         status === "over"
-          ? "Collect more Base tokens next run"
-          : "Jump to collect Base tokens. Shoot enemies.",
+          ? "Collect Base tokens and destroy enemy turrets"
+          : "Jump for Base tokens. Shoot the enemy machines.",
         W / 2,
         204
       );
@@ -1095,6 +1266,7 @@ export default function App() {
         game.frame++;
 
         game.speed = getGameSpeed(game.score);
+
         const speed = game.speed * delta;
         const player = game.player;
 
@@ -1113,7 +1285,7 @@ export default function App() {
           player.shield = false;
         }
 
-        // Spawn objects
+        // Spawn existing obstacles
         game.spawn -= delta;
 
         if (game.spawn <= 0) {
@@ -1133,7 +1305,19 @@ export default function App() {
           spawnPowerUp(game);
         }
 
-        // Move enemies
+        // Spawn new shooting turrets
+        game.turretSpawn -= delta;
+
+        if (game.turretSpawn <= 0) {
+          spawnTurret(game);
+
+          const difficulty = getDifficulty(game.score);
+
+          game.turretSpawn =
+            460 - difficulty * 190 + Math.random() * 90;
+        }
+
+        // Move existing enemies
         game.obstacles.forEach((o) => {
           o.x -= speed * (o.speedFactor || 1);
 
@@ -1170,12 +1354,60 @@ export default function App() {
           powerup.phase += 0.07 * delta;
         });
 
-        // Move bullets
+        // Turret movement and shooting
+        game.turrets.forEach((turret) => {
+          if (turret.dead) return;
+
+          // Enter from the right and hold position
+          if (turret.x > turret.targetX) {
+            turret.x -= Math.min(
+              turret.x - turret.targetX,
+              2.8 * delta
+            );
+          }
+
+          turret.fireTimer -= delta;
+
+          if (
+            turret.fireTimer <= 0 &&
+            turret.x <= turret.targetX + 2
+          ) {
+            const startX = turret.x + 5;
+            const startY = turret.y + turret.h / 2;
+
+            const targetX = player.x + PLAYER_W / 2;
+            const targetY = player.y + PLAYER_H / 2;
+
+            const dx = targetX - startX;
+            const dy = targetY - startY;
+            const length = Math.max(1, Math.hypot(dx, dy));
+
+            game.enemyBullets.push({
+              x: startX,
+              y: startY,
+              w: 12,
+              h: 12,
+              vx: (dx / length) * turret.bulletSpeed,
+              vy: (dy / length) * turret.bulletSpeed,
+              hit: false,
+            });
+
+            turret.fireTimer = turret.fireRate;
+          }
+        });
+
+        // Move player bullets
         game.bullets.forEach((bullet) => {
           bullet.x += bullet.speed * delta;
         });
 
-        // Bullet hits enemies
+        // Move enemy bullets
+        game.enemyBullets.forEach((bullet) => {
+          bullet.x += bullet.vx * delta;
+          bullet.y += bullet.vy * delta;
+        });
+
+        // Player bullets hit existing enemies
         for (const bullet of game.bullets) {
           if (bullet.hit) continue;
 
@@ -1212,7 +1444,6 @@ export default function App() {
               bullet.hit = true;
               enemy.hp -= 1;
 
-              // Destroyed enemies give no score.
               if (enemy.hp <= 0) {
                 enemy.x = -100;
                 enemy.w = 0;
@@ -1223,8 +1454,64 @@ export default function App() {
           }
         }
 
+        // Player bullets hit turrets
+        for (const bullet of game.bullets) {
+          if (bullet.hit) continue;
+
+          for (const turret of game.turrets) {
+            if (turret.dead) continue;
+
+            const bulletBox = {
+              x: bullet.x,
+              y: bullet.y,
+              w: bullet.w,
+              h: bullet.h,
+            };
+
+            const turretBox = {
+              x: turret.x,
+              y: turret.y,
+              w: turret.w,
+              h: turret.h,
+            };
+
+            if (overlaps(bulletBox, turretBox)) {
+              bullet.hit = true;
+              turret.hp -= 1;
+
+              if (turret.hp <= 0) {
+                turret.dead = true;
+                game.score += turret.reward;
+
+                for (let i = 0; i < 16; i++) {
+                  game.particles.push({
+                    x: turret.x + turret.w / 2,
+                    y: turret.y + turret.h / 2,
+                    vx: (Math.random() - 0.5) * 7,
+                    vy: (Math.random() - 0.5) * 7,
+                    life: 35,
+                  });
+                }
+              }
+
+              break;
+            }
+          }
+        }
+
         game.bullets = game.bullets.filter(
           (bullet) => !bullet.hit && bullet.x < W + 30
+        );
+
+        // Update destruction particles
+        game.particles.forEach((particle) => {
+          particle.x += particle.vx * delta;
+          particle.y += particle.vy * delta;
+          particle.life -= delta;
+        });
+
+        game.particles = game.particles.filter(
+          (particle) => particle.life > 0
         );
 
         // Player collision
@@ -1276,8 +1563,40 @@ export default function App() {
           }
         }
 
-        // Collect Base coins:
-        // ONLY while the robot is airborne.
+        // Enemy bullets hit player
+        for (const bullet of game.enemyBullets) {
+          if (bullet.hit) continue;
+
+          const bulletBox = {
+            x: bullet.x,
+            y: bullet.y,
+            w: bullet.w,
+            h: bullet.h,
+          };
+
+          if (overlaps(playerBox, bulletBox)) {
+            bullet.hit = true;
+
+            if (player.shield) {
+              player.shield = false;
+              player.shieldUntil = 0;
+            } else {
+              finishRun();
+              break;
+            }
+          }
+        }
+
+        game.enemyBullets = game.enemyBullets.filter(
+          (bullet) =>
+            !bullet.hit &&
+            bullet.x > -30 &&
+            bullet.x < W + 30 &&
+            bullet.y > -30 &&
+            bullet.y < H + 30
+        );
+
+        // Collect Base coins only while airborne
         for (const coin of game.coins) {
           if (coin.taken) continue;
 
@@ -1332,18 +1651,18 @@ export default function App() {
           (o) => o.x + o.w > -30
         );
 
+        game.turrets = game.turrets.filter(
+          (turret) => !turret.dead
+        );
+
         game.coins = game.coins.filter(
           (coin) => !coin.taken && coin.x + coin.r > -30
         );
 
         game.powerups = game.powerups.filter(
-          (p) => !p.taken && p.x + p.r > -30
+          (powerup) =>
+            !powerup.taken && powerup.x + powerup.r > -30
         );
-
-        // No passive score.
-        // No kill score.
-        // No survival score.
-        // Score comes ONLY from airborne Base coin collection.
 
         if (game.frame % 5 === 0) {
           setScore(Math.floor(game.score));
@@ -1375,7 +1694,20 @@ export default function App() {
           }
         });
 
+        game.turrets.forEach((turret) => {
+          drawTurret(ctx, turret);
+        });
+
+        game.particles.forEach((particle) => {
+          // Draw particles even during their final frames
+        });
+        drawParticles(ctx, game.particles);
+
         game.bullets.forEach((bullet) => drawBullet(ctx, bullet));
+
+        game.enemyBullets.forEach((bullet) => {
+          drawEnemyBullet(ctx, bullet);
+        });
 
         drawPlayer(ctx, game.player, timestamp);
 
@@ -1397,6 +1729,7 @@ export default function App() {
           ctx.fillStyle = "#8ab9f7";
 
           const s = game.score;
+
           const level =
             s < 250
               ? "LEVEL 1"
@@ -1593,7 +1926,7 @@ export default function App() {
       <section className="game-shell">
         <div className="stats">
           <div>
-            <small>BASE TOKENS COLLECTED</small>
+            <small>SCORE</small>
             <strong>{score.toLocaleString()}</strong>
           </div>
 
@@ -1645,7 +1978,7 @@ export default function App() {
             )}
           </button>
 
-          <span>RIGHT CLICK TO SHOOT</span>
+          <span>RIGHT CLICK / F TO SHOOT</span>
         </div>
 
         <div className="mobile-game-controls">
@@ -1677,7 +2010,8 @@ export default function App() {
         <strong>HOW TO SCORE</strong>
         <p>
           +100 points for every Base token collected while jumping.
-          No points for kills or survival time.
+          Destroy enemy turrets for +250, +500, +750 or +1000 points.
+          No points for survival time.
         </p>
       </section>
 
@@ -1739,7 +2073,7 @@ export default function App() {
 
       <footer>
         <span>
-          BASE RUSH <b>0.6.0</b>
+          BASE RUSH <b>0.7.0</b>
         </span>
 
         <span>
