@@ -12,12 +12,15 @@ import {
   Clock,
   CheckCircle,
   ExternalLink,
+  Shield,
+  Magnet,
 } from "lucide-react";
 
 const W = 720;
 const H = 420;
 const PLAYER_W = 34;
 const PLAYER_H = 42;
+const GROUND_Y = H - 42;
 
 const BASE_CHAIN_ID = "0x2105";
 const CONTRACT_ADDRESS =
@@ -28,8 +31,9 @@ const CONTRACT_ABI = [
   "function canCheckIn(address player) external view returns (bool)",
   "function lastCheckIn(address player) external view returns (uint256)",
   "function CHECK_IN_INTERVAL() external view returns (uint256)",
-  "event DailyCheckIn(address indexed player, uint256 timestamp)",
 ];
+
+const POWERUP_DURATION = 7000;
 
 function getWalletProviders() {
   if (typeof window === "undefined" || !window.ethereum) return [];
@@ -70,6 +74,387 @@ function getErrorMessage(error) {
   );
 }
 
+// ---------- Game helpers ----------
+
+function getDifficulty(score) {
+  return Math.min(1, score / 2200);
+}
+
+function getGameSpeed(score) {
+  return Math.min(8.5, 4.2 + score / 650);
+}
+
+function createGame() {
+  return {
+    player: {
+      x: 92,
+      y: GROUND_Y - PLAYER_H,
+      vy: 0,
+      grounded: true,
+      jumps: 0,
+      shield: false,
+      shieldUsed: false,
+      shieldUntil: 0,
+      magnetUntil: 0,
+    },
+    obstacles: [],
+    coins: [],
+    powerups: [],
+    particles: [],
+    frame: 0,
+    score: 0,
+    speed: 4.2,
+    spawn: 65,
+    coinSpawn: 35,
+    powerupSpawn: 650,
+    ended: false,
+    finished: false,
+    lastTime: 0,
+  };
+}
+
+function rectsOverlap(a, b) {
+  return (
+    a.x < b.x + b.w &&
+    a.x + a.w > b.x &&
+    a.y < b.y + b.h &&
+    a.y + a.h > b.y
+  );
+}
+
+function spawnObstacle(game) {
+  const score = game.score;
+  const difficulty = getDifficulty(score);
+
+  const available = ["mine", "bot"];
+
+  if (score >= 700) available.push("laser");
+  if (score >= 1200) available.push("drone");
+
+  // Keep the obstacle selection progressive.
+  const roll = Math.random();
+  let type = "mine";
+
+  if (score < 300) {
+    type = roll < 0.75 ? "mine" : "bot";
+  } else if (score < 700) {
+    type = roll < 0.48 ? "mine" : "bot";
+  } else if (score < 1200) {
+    type = roll < 0.38 ? "mine" : roll < 0.72 ? "bot" : "laser";
+  } else {
+    type = available[Math.floor(Math.random() * available.length)];
+  }
+
+  const x = W + 25;
+
+  if (type === "mine") {
+    const size = 27 + Math.random() * 9;
+
+    game.obstacles.push({
+      type,
+      x,
+      y: GROUND_Y - size,
+      w: size,
+      h: size,
+      rotation: 0,
+    });
+  }
+
+  if (type === "bot") {
+    game.obstacles.push({
+      type,
+      x,
+      y: GROUND_Y - 38,
+      w: 36,
+      h: 38,
+      phase: Math.random() * 6,
+    });
+  }
+
+  if (type === "laser") {
+    game.obstacles.push({
+      type,
+      x,
+      y: GROUND_Y - 62,
+      w: 72,
+      h: 9,
+      phase: Math.random() * 6,
+    });
+  }
+
+  if (type === "drone") {
+    const height = 125 + Math.random() * 85;
+
+    game.obstacles.push({
+      type,
+      x,
+      y: GROUND_Y - height,
+      w: 43,
+      h: 27,
+      baseY: GROUND_Y - height,
+      phase: Math.random() * 6,
+    });
+  }
+
+  const baseGap = 100 - difficulty * 24;
+  game.spawn = Math.max(52, baseGap + Math.random() * 40);
+}
+
+function spawnCoin(game) {
+  game.coins.push({
+    x: W + 15,
+    y: GROUND_Y - 95 - Math.random() * 145,
+    r: 10,
+    spin: Math.random() * 6,
+    taken: false,
+  });
+}
+
+function spawnPowerUp(game) {
+  const type = Math.random() < 0.5 ? "shield" : "magnet";
+
+  game.powerups.push({
+    type,
+    x: W + 20,
+    y: GROUND_Y - 105 - Math.random() * 115,
+    r: 15,
+    phase: Math.random() * 6,
+    taken: false,
+  });
+
+  game.powerupSpawn = 650 + Math.random() * 450;
+}
+
+// ---------- Drawing helpers ----------
+
+function drawMine(ctx, obstacle) {
+  const cx = obstacle.x + obstacle.w / 2;
+  const cy = obstacle.y + obstacle.h / 2;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(obstacle.rotation);
+
+  ctx.shadowBlur = 17;
+  ctx.shadowColor = "#ff315d";
+  ctx.fillStyle = "#e82e57";
+  ctx.strokeStyle = "#ff9caf";
+  ctx.lineWidth = 2;
+
+  ctx.beginPath();
+
+  for (let i = 0; i < 16; i++) {
+    const angle = (Math.PI * 2 * i) / 16;
+    const radius = i % 2 === 0 ? obstacle.w * 0.53 : obstacle.w * 0.36;
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
+
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.arc(0, 0, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawBot(ctx, obstacle) {
+  const bob = Math.sin(obstacle.phase) * 2;
+
+  ctx.save();
+  ctx.shadowBlur = 16;
+  ctx.shadowColor = "#ff315d";
+
+  ctx.fillStyle = "#a51f49";
+  ctx.strokeStyle = "#ff7195";
+  ctx.lineWidth = 2;
+
+  ctx.beginPath();
+  ctx.roundRect(
+    obstacle.x,
+    obstacle.y + bob,
+    obstacle.w,
+    obstacle.h,
+    7
+  );
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#ffb5c7";
+  ctx.fillRect(obstacle.x + 7, obstacle.y + 11 + bob, 6, 5);
+  ctx.fillRect(obstacle.x + 23, obstacle.y + 11 + bob, 6, 5);
+
+  ctx.fillStyle = "#57162d";
+  ctx.fillRect(obstacle.x + 10, obstacle.y + 27 + bob, 16, 3);
+
+  ctx.restore();
+}
+
+function drawLaser(ctx, obstacle) {
+  const pulse = 0.65 + Math.sin(obstacle.phase) * 0.25;
+
+  ctx.save();
+
+  // Laser support columns
+  ctx.fillStyle = "#7134b9";
+  ctx.shadowBlur = 12;
+  ctx.shadowColor = "#a64cff";
+
+  ctx.fillRect(obstacle.x + 3, obstacle.y - 17, 7, 62);
+  ctx.fillRect(obstacle.x + obstacle.w - 10, obstacle.y - 17, 7, 62);
+
+  // Laser beam
+  ctx.globalAlpha = pulse;
+  ctx.fillStyle = "#ff315d";
+  ctx.shadowBlur = 22;
+  ctx.shadowColor = "#ff315d";
+  ctx.fillRect(obstacle.x, obstacle.y, obstacle.w, obstacle.h);
+
+  ctx.fillStyle = "#ffd8e1";
+  ctx.fillRect(obstacle.x, obstacle.y + 3, obstacle.w, 3);
+
+  ctx.restore();
+}
+
+function drawDrone(ctx, obstacle) {
+  const bob = Math.sin(obstacle.phase) * 7;
+
+  ctx.save();
+  ctx.translate(obstacle.x, obstacle.y + bob);
+
+  ctx.shadowBlur = 18;
+  ctx.shadowColor = "#bd55ff";
+
+  ctx.fillStyle = "#6331a5";
+  ctx.strokeStyle = "#d39aff";
+  ctx.lineWidth = 2;
+
+  ctx.beginPath();
+  ctx.roundRect(0, 4, obstacle.w, obstacle.h - 7, 9);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.shadowBlur = 0;
+
+  // Drone wings
+  ctx.fillStyle = "#a85cff";
+  ctx.fillRect(-8, 8, 10, 5);
+  ctx.fillRect(obstacle.w - 2, 8, 10, 5);
+
+  // Eye
+  ctx.fillStyle = "#ff426f";
+  ctx.shadowBlur = 12;
+  ctx.shadowColor = "#ff426f";
+  ctx.beginPath();
+  ctx.arc(obstacle.w / 2, 15, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawCoin(ctx, coin) {
+  if (coin.taken) return;
+
+  ctx.save();
+  ctx.translate(coin.x, coin.y);
+  ctx.rotate(Math.sin(coin.spin) * 0.25);
+
+  ctx.shadowBlur = 18;
+  ctx.shadowColor = "#4b9dff";
+  ctx.fillStyle = "#2f86ff";
+
+  ctx.beginPath();
+  ctx.arc(0, 0, coin.r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#b9dcff";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 12px Arial";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("B", 0, 1);
+
+  ctx.restore();
+}
+
+function drawPowerUp(ctx, powerup) {
+  if (powerup.taken) return;
+
+  const bob = Math.sin(powerup.phase) * 4;
+  const color = powerup.type === "shield" ? "#42e8ff" : "#b66cff";
+
+  ctx.save();
+  ctx.translate(powerup.x, powerup.y + bob);
+
+  ctx.shadowBlur = 20;
+  ctx.shadowColor = color;
+  ctx.fillStyle = "#10294b";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+
+  ctx.beginPath();
+  ctx.arc(0, 0, powerup.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = color;
+  ctx.font = "bold 15px Arial";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(powerup.type === "shield" ? "S" : "M", 0, 1);
+
+  ctx.restore();
+}
+
+function drawPlayer(ctx, player, now) {
+  const centerX = player.x + PLAYER_W / 2;
+  const centerY = player.y + PLAYER_H / 2;
+
+  ctx.save();
+
+  if (player.shield && now < player.shieldUntil) {
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, 31, 0, Math.PI * 2);
+    ctx.strokeStyle = "#42e8ff";
+    ctx.lineWidth = 3;
+    ctx.shadowBlur = 20;
+    ctx.shadowColor = "#42e8ff";
+    ctx.stroke();
+  }
+
+  ctx.shadowBlur = 20;
+  ctx.shadowColor = "#4b9dff";
+  ctx.fillStyle = "#2f86ff";
+
+  ctx.beginPath();
+  ctx.roundRect(player.x, player.y, PLAYER_W, PLAYER_H, 10);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 19px Arial";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("B", centerX, centerY + 1);
+
+  ctx.restore();
+}
+
+// ---------- Main App ----------
+
 export default function App() {
   const canvasRef = useRef(null);
   const gameRef = useRef(null);
@@ -96,7 +481,6 @@ export default function App() {
 
   // Onchain check-in
   const [checkInInfo, setCheckInInfo] = useState(null);
-  const [checkInLoading, setCheckInLoading] = useState(false);
   const [starting, setStarting] = useState(false);
   const [pendingTx, setPendingTx] = useState("");
   const [checkInMessage, setCheckInMessage] = useState("");
@@ -120,13 +504,13 @@ export default function App() {
     };
   }, []);
 
-  // Countdown clock
+  // Countdown
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  // Refresh wallet check-in status
+  // Read onchain check-in status
   const refreshCheckInStatus = useCallback(
     async (account = wallet, selectedProvider = walletProvider) => {
       if (!account || !selectedProvider) {
@@ -215,15 +599,11 @@ export default function App() {
     walletProvider.on?.("chainChanged", onChainChanged);
 
     return () => {
-      walletProvider.removeListener?.(
-        "accountsChanged",
-        onAccountsChanged
-      );
+      walletProvider.removeListener?.("accountsChanged", onAccountsChanged);
       walletProvider.removeListener?.("chainChanged", onChainChanged);
     };
   }, [walletProvider]);
 
-  // Load onchain status after wallet connection
   useEffect(() => {
     if (wallet && walletProvider) {
       refreshCheckInStatus(wallet, walletProvider);
@@ -307,7 +687,7 @@ export default function App() {
     setPendingTx("");
   };
 
-  // Leaderboard API
+  // Leaderboard
   const loadLeaderboard = useCallback(async () => {
     setLeaderboardLoading(true);
     setLeaderboardError("");
@@ -334,7 +714,7 @@ export default function App() {
     loadLeaderboard();
   }, [loadLeaderboard]);
 
-  // Save final score
+  // Finish game and save score
   const finishRun = useCallback(async () => {
     const game = gameRef.current;
 
@@ -388,34 +768,14 @@ export default function App() {
     }
   }, [wallet, loadLeaderboard]);
 
-  // Start the actual game
+  // Start game
   const startGame = useCallback(() => {
-    gameRef.current = {
-      player: {
-        x: 92,
-        y: H - 82,
-        vy: 0,
-        grounded: true,
-        jumps: 0,
-      },
-      obstacles: [],
-      coins: [],
-      particles: [],
-      frame: 0,
-      score: 0,
-      speed: 4.2,
-      spawn: 0,
-      coinSpawn: 30,
-      ended: false,
-      finished: false,
-      lastTime: 0,
-    };
-
+    gameRef.current = createGame();
     setScore(0);
     setStatus("playing");
   }, []);
 
-  // Check-in transaction before starting
+  // Daily check-in before starting
   const handleStart = useCallback(async () => {
     if (status === "playing" || startingRef.current) return;
 
@@ -452,7 +812,6 @@ export default function App() {
       const allowed = await contract.canCheckIn(wallet);
 
       if (allowed) {
-        setCheckInLoading(true);
         setCheckInMessage("Waiting for your daily check-in...");
 
         const tx = await contract.checkIn();
@@ -473,7 +832,7 @@ export default function App() {
         await refreshCheckInStatus(wallet, walletProvider);
       } else {
         setCheckInMessage(
-          "Your daily check-in is already active. Starting game..."
+          "Daily check-in already active. Starting game..."
         );
 
         await refreshCheckInStatus(wallet, walletProvider);
@@ -482,7 +841,6 @@ export default function App() {
       startGame();
     } catch (error) {
       console.error("Daily check-in error:", error);
-
       setWalletError(getErrorMessage(error));
       setCheckInMessage(
         "Game not started. Check-in was not completed."
@@ -490,7 +848,6 @@ export default function App() {
     } finally {
       startingRef.current = false;
       setStarting(false);
-      setCheckInLoading(false);
     }
   }, [
     status,
@@ -500,7 +857,7 @@ export default function App() {
     startGame,
   ]);
 
-  // DOUBLE JUMP
+  // Double Jump
   const jump = useCallback(() => {
     if (status === "ready" || status === "over") {
       handleStart();
@@ -508,30 +865,22 @@ export default function App() {
     }
 
     const game = gameRef.current;
+    if (!game || status !== "playing" || game.ended) return;
 
-    if (!game || status !== "playing") return;
-
-    // Maximum two jumps before landing
     if (game.player.jumps < 2) {
-      if (game.player.jumps === 0) {
-        // First jump
-        game.player.vy = -12.5;
-      } else {
-        // Second jump in the air
-        game.player.vy = -11.5;
-      }
+      game.player.vy =
+        game.player.jumps === 0 ? -12.5 : -11.5;
 
       game.player.grounded = false;
       game.player.jumps++;
     }
   }, [status, handleStart]);
 
-  // Keyboard controls
+  // Keyboard
   useEffect(() => {
     const onKey = (event) => {
       if (["Space", "ArrowUp", "KeyW"].includes(event.code)) {
         event.preventDefault();
-
         if (!event.repeat) jump();
       }
 
@@ -542,11 +891,10 @@ export default function App() {
     };
 
     window.addEventListener("keydown", onKey);
-
     return () => window.removeEventListener("keydown", onKey);
   }, [jump, handleStart, status]);
 
-  // Game engine
+  // ---------- Game engine ----------
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -554,12 +902,7 @@ export default function App() {
     const ctx = canvas.getContext("2d");
     let raf;
 
-    const draw = () => {
-      const game = gameRef.current;
-
-      ctx.clearRect(0, 0, W, H);
-
-      // Background
+    const drawBackground = () => {
       const bg = ctx.createLinearGradient(0, 0, 0, H);
       bg.addColorStop(0, "#0b2450");
       bg.addColorStop(1, "#071126");
@@ -567,7 +910,7 @@ export default function App() {
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
 
-      // Grid
+      // Cyber grid
       ctx.strokeStyle = "rgba(80,150,255,.10)";
       ctx.lineWidth = 1;
 
@@ -590,217 +933,314 @@ export default function App() {
       ctx.fillRect(0, H - 40, W, 40);
 
       ctx.fillStyle = "#2d83ff";
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = "#2d83ff";
       ctx.fillRect(0, H - 42, W, 2);
+      ctx.shadowBlur = 0;
+    };
+
+    const drawOverlay = () => {
+      ctx.fillStyle = "rgba(3,10,25,.55)";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#fff";
+      ctx.font = "800 34px system-ui";
+
+      ctx.fillText(
+        status === "over" ? "RUN OVER" : "READY TO RUSH?",
+        W / 2,
+        170
+      );
+
+      ctx.fillStyle = "#a9c8f5";
+      ctx.font = "16px system-ui";
+
+      ctx.fillText(
+        status === "over"
+          ? "Tap restart or press space to try again"
+          : "Double jump. Dodge the cyber enemies.",
+        W / 2,
+        204
+      );
+    };
+
+    const draw = (timestamp) => {
+      const game = gameRef.current;
+
+      drawBackground();
 
       if (game && status === "playing" && !game.ended) {
+        const delta = game.lastTime
+          ? Math.min((timestamp - game.lastTime) / 16.67, 2)
+          : 1;
+
+        game.lastTime = timestamp;
         game.frame++;
-        game.speed = Math.min(8.5, 4.2 + game.score / 900);
 
-        game.player.vy += 0.62;
-        game.player.y += game.player.vy;
-
-        if (game.player.y >= H - 82) {
-          game.player.y = H - 82;
-          game.player.vy = 0;
-          game.player.grounded = true;
-
-          // Reset double jump after landing
-          game.player.jumps = 0;
-        }
-
-        // Spawn obstacles
-        game.spawn--;
-
-        if (game.spawn <= 0) {
-          const height = 28 + Math.random() * 28;
-
-          game.obstacles.push({
-            x: W + 10,
-            y: H - 42 - height,
-            w: 24 + Math.random() * 15,
-            h: height,
-          });
-
-          game.spawn =
-            Math.max(48, 92 - game.score / 65) +
-            Math.random() * 35;
-        }
-
-        // Spawn coins
-        game.coinSpawn--;
-
-        if (game.coinSpawn <= 0) {
-          game.coins.push({
-            x: W + 10,
-            y: H - 115 - Math.random() * 145,
-            r: 10,
-            spin: Math.random() * 6,
-          });
-
-          game.coinSpawn = 48 + Math.random() * 45;
-        }
-
-        game.obstacles.forEach((obstacle) => {
-          obstacle.x -= game.speed;
-        });
-
-        game.coins.forEach((coin) => {
-          coin.x -= game.speed;
-          coin.spin += 0.12;
-        });
-
-        game.obstacles = game.obstacles.filter(
-          (o) => o.x + o.w > -5
-        );
-
-        game.coins = game.coins.filter(
-          (c) => c.x + c.r > -5
-        );
+        game.speed = getGameSpeed(game.score);
+        const speed = game.speed * delta;
 
         const player = game.player;
 
-        // Collision
-        let collided = false;
+        // Player physics
+        player.vy += 0.62 * delta;
+        player.y += player.vy * delta;
 
+        if (player.y >= GROUND_Y - PLAYER_H) {
+          player.y = GROUND_Y - PLAYER_H;
+          player.vy = 0;
+          player.grounded = true;
+          player.jumps = 0;
+        }
+
+        // Expire powerups
+        if (timestamp >= player.shieldUntil) {
+          player.shield = false;
+        }
+
+        // Spawn obstacles
+        game.spawn -= delta;
+
+        if (game.spawn <= 0) {
+          spawnObstacle(game);
+        }
+
+        // Spawn coins
+        game.coinSpawn -= delta;
+
+        if (game.coinSpawn <= 0) {
+          spawnCoin(game);
+          game.coinSpawn = 45 + Math.random() * 45;
+        }
+
+        // Spawn powerups less frequently
+        game.powerupSpawn -= delta;
+
+        if (game.powerupSpawn <= 0) {
+          spawnPowerUp(game);
+        }
+
+        // Move obstacles
+        game.obstacles.forEach((obstacle) => {
+          obstacle.x -= speed;
+
+          if (obstacle.type === "mine") {
+            obstacle.rotation += 0.055 * delta;
+          }
+
+          if (obstacle.type === "drone") {
+            obstacle.phase += 0.055 * delta;
+            obstacle.y =
+              obstacle.baseY + Math.sin(obstacle.phase) * 7;
+          }
+
+          if (obstacle.type === "bot") {
+            obstacle.phase += 0.07 * delta;
+          }
+
+          if (obstacle.type === "laser") {
+            obstacle.phase += 0.09 * delta;
+          }
+        });
+
+        game.coins.forEach((coin) => {
+          coin.x -= speed;
+          coin.spin += 0.12 * delta;
+        });
+
+        game.powerups.forEach((powerup) => {
+          powerup.x -= speed;
+          powerup.phase += 0.07 * delta;
+        });
+
+        game.obstacles = game.obstacles.filter(
+          (obstacle) => obstacle.x + obstacle.w > -20
+        );
+
+        game.coins = game.coins.filter(
+          (coin) => coin.x + coin.r > -20
+        );
+
+        game.powerups = game.powerups.filter(
+          (powerup) => powerup.x + powerup.r > -20
+        );
+
+        // Player collision box
+        const playerBox = {
+          x: player.x + 5,
+          y: player.y + 4,
+          w: PLAYER_W - 10,
+          h: PLAYER_H - 8,
+        };
+
+        // Obstacle collision
         for (const obstacle of game.obstacles) {
-          if (
-            player.x + PLAYER_W - 7 > obstacle.x &&
-            player.x + 7 < obstacle.x + obstacle.w &&
-            player.y + PLAYER_H - 5 > obstacle.y
-          ) {
-            collided = true;
-            break;
+          let hitBox;
+
+          if (obstacle.type === "mine") {
+            hitBox = {
+              x: obstacle.x + 4,
+              y: obstacle.y + 4,
+              w: obstacle.w - 8,
+              h: obstacle.h - 8,
+            };
+          } else if (obstacle.type === "laser") {
+            hitBox = {
+              x: obstacle.x,
+              y: obstacle.y - 2,
+              w: obstacle.w,
+              h: obstacle.h + 4,
+            };
+          } else {
+            hitBox = {
+              x: obstacle.x + 3,
+              y: obstacle.y + 3,
+              w: obstacle.w - 6,
+              h: obstacle.h - 6,
+            };
+          }
+
+          if (rectsOverlap(playerBox, hitBox)) {
+            if (player.shield) {
+              player.shield = false;
+              player.shieldUntil = 0;
+
+              // Remove the obstacle that consumed the shield.
+              obstacle.x = -100;
+              obstacle.w = 0;
+
+              game.score += 25;
+            } else {
+              finishRun();
+              break;
+            }
           }
         }
 
-        if (collided) {
-          finishRun();
-        } else {
-          // Collect coins
-          for (const coin of game.coins) {
-            if (
-              !coin.taken &&
-              Math.hypot(
-                player.x + PLAYER_W / 2 - coin.x,
-                player.y + PLAYER_H / 2 - coin.y
-              ) < 27
-            ) {
+        // Coin collection
+        for (const coin of game.coins) {
+          if (coin.taken) continue;
+
+          const distance = Math.hypot(
+            player.x + PLAYER_W / 2 - coin.x,
+            player.y + PLAYER_H / 2 - coin.y
+          );
+
+          const magnetActive =
+            timestamp < player.magnetUntil;
+
+          if (distance < (magnetActive ? 125 : 25)) {
+            if (magnetActive && distance > 25) {
+              const dx = player.x + PLAYER_W / 2 - coin.x;
+              const dy = player.y + PLAYER_H / 2 - coin.y;
+              const length = Math.max(1, Math.hypot(dx, dy));
+
+              coin.x += (dx / length) * 4 * delta;
+              coin.y += (dy / length) * 4 * delta;
+            } else {
               coin.taken = true;
               game.score += 100;
             }
           }
+        }
 
-          game.score += 0.18;
+        // Powerup collection
+        for (const powerup of game.powerups) {
+          if (powerup.taken) continue;
 
-          if (game.frame % 8 === 0) {
-            setScore(Math.floor(game.score));
+          const distance = Math.hypot(
+            player.x + PLAYER_W / 2 - powerup.x,
+            player.y + PLAYER_H / 2 - powerup.y
+          );
+
+          if (distance < 32) {
+            powerup.taken = true;
+
+            if (powerup.type === "shield") {
+              player.shield = true;
+              player.shieldUntil = timestamp + POWERUP_DURATION;
+            }
+
+            if (powerup.type === "magnet") {
+              player.magnetUntil = timestamp + POWERUP_DURATION;
+            }
+
+            game.score += 50;
           }
         }
-      }
 
-      // Draw coins
-      if (game) {
-        for (const coin of game.coins) {
-          if (coin.taken) continue;
+        // Passive score
+        game.score += 0.18 * delta;
 
-          ctx.save();
-          ctx.translate(coin.x, coin.y);
-          ctx.rotate(Math.sin(coin.spin) * 0.25);
-
-          ctx.shadowBlur = 18;
-          ctx.shadowColor = "#4b9dff";
-          ctx.fillStyle = "#2f86ff";
-
-          ctx.beginPath();
-          ctx.arc(0, 0, coin.r, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.strokeStyle = "#b9dcff";
-          ctx.lineWidth = 2;
-          ctx.stroke();
-
-          ctx.fillStyle = "#fff";
-          ctx.font = "bold 12px Arial";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText("B", 0, 1);
-
-          ctx.restore();
+        if (game.frame % 8 === 0) {
+          setScore(Math.floor(game.score));
         }
       }
 
-      // Draw obstacles
+      // Draw all entities
       if (game) {
-        for (const obstacle of game.obstacles) {
-          ctx.fillStyle = "#ff5578";
-          ctx.shadowBlur = 14;
-          ctx.shadowColor = "#ff3e70";
+        game.coins.forEach((coin) => drawCoin(ctx, coin));
+        game.powerups.forEach((powerup) =>
+          drawPowerUp(ctx, powerup)
+        );
 
-          ctx.fillRect(
-            obstacle.x,
-            obstacle.y,
-            obstacle.w,
-            obstacle.h
-          );
+        game.obstacles.forEach((obstacle) => {
+          if (obstacle.type === "mine") drawMine(ctx, obstacle);
+          if (obstacle.type === "bot") drawBot(ctx, obstacle);
+          if (obstacle.type === "laser") drawLaser(ctx, obstacle);
+          if (obstacle.type === "drone") drawDrone(ctx, obstacle);
+        });
 
-          ctx.shadowBlur = 0;
-          ctx.fillStyle = "#ffc0cf";
+        drawPlayer(ctx, game.player, timestamp);
 
-          ctx.fillRect(
-            obstacle.x + 5,
-            obstacle.y + 6,
-            4,
-            obstacle.h - 12
-          );
+        // Active powerup indicators
+        if (status === "playing") {
+          ctx.font = "bold 11px system-ui";
+          ctx.textAlign = "left";
+
+          if (game.player.shield) {
+            ctx.fillStyle = "#42e8ff";
+            ctx.fillText("SHIELD ACTIVE", 18, 24);
+          }
+
+          if (timestamp < game.player.magnetUntil) {
+            ctx.fillStyle = "#c18aff";
+            ctx.fillText("MAGNET ACTIVE", 18, 42);
+          }
+
+          // Difficulty label
+          const difficulty = getDifficulty(game.score);
+          const level =
+            difficulty < 0.14
+              ? "LEVEL 1"
+              : difficulty < 0.32
+              ? "LEVEL 2"
+              : difficulty < 0.55
+              ? "LEVEL 3"
+              : difficulty < 0.8
+              ? "LEVEL 4"
+              : "MAX LEVEL";
+
+          ctx.textAlign = "right";
+          ctx.fillStyle = "#8ab9f7";
+          ctx.fillText(level, W - 18, 24);
         }
+      } else {
+        drawPlayer(
+          ctx,
+          {
+            x: 92,
+            y: GROUND_Y - PLAYER_H,
+            shield: false,
+            shieldUntil: 0,
+          },
+          timestamp
+        );
       }
 
-      // Draw player
-      const playerY = game?.player.y ?? H - 82;
-
-      ctx.save();
-      ctx.shadowBlur = 20;
-      ctx.shadowColor = "#4b9dff";
-      ctx.fillStyle = "#2f86ff";
-
-      ctx.beginPath();
-      ctx.roundRect(92, playerY, PLAYER_W, PLAYER_H, 10);
-      ctx.fill();
-
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = "#fff";
-      ctx.font = "bold 19px Arial";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("B", 109, playerY + 22);
-
-      ctx.restore();
-
-      // Ready / Game over overlay
       if (status !== "playing") {
-        ctx.fillStyle = "rgba(3,10,25,.48)";
-        ctx.fillRect(0, 0, W, H);
-
-        ctx.textAlign = "center";
-        ctx.fillStyle = "#fff";
-        ctx.font = "800 34px system-ui";
-
-        ctx.fillText(
-          status === "over" ? "RUN OVER" : "READY TO RUSH?",
-          W / 2,
-          170
-        );
-
-        ctx.fillStyle = "#a9c8f5";
-        ctx.font = "16px system-ui";
-
-        ctx.fillText(
-          status === "over"
-            ? "Tap restart or press space to try again"
-            : "Collect blue tokens. Dodge the red blocks.",
-          W / 2,
-          204
-        );
+        drawOverlay();
       }
 
       raf = requestAnimationFrame(draw);
@@ -811,17 +1251,18 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [status, finishRun]);
 
-  // Calculate remaining cooldown
-  const remainingSeconds =
-    checkInInfo?.nextCheckInAt
-      ? Math.max(
-          0,
-          Math.ceil((checkInInfo.nextCheckInAt - now) / 1000)
-        )
-      : 0;
+  // Cooldown
+  const remainingSeconds = checkInInfo?.nextCheckInAt
+    ? Math.max(
+        0,
+        Math.ceil((checkInInfo.nextCheckInAt - now) / 1000)
+      )
+    : 0;
 
   const canStartWithoutTransaction =
-    checkInInfo && !checkInInfo.canCheckIn && remainingSeconds > 0;
+    checkInInfo &&
+    !checkInInfo.canCheckIn &&
+    remainingSeconds > 0;
 
   return (
     <main className="page">
@@ -900,7 +1341,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Daily check-in panel */}
       <section className="checkin-panel">
         <div className="checkin-heading">
           <div className="checkin-icon">
@@ -991,7 +1431,7 @@ export default function App() {
           width={W}
           height={H}
           onPointerDown={jump}
-          aria-label="Base Rush game. Tap or press space to jump."
+          aria-label="Base Rush cyber arcade. Tap or press space to jump."
         />
 
         <div className="controls">
@@ -1017,12 +1457,27 @@ export default function App() {
             )}
           </button>
 
-          <span>COLLECT BLUE TOKENS</span>
+          <span>DOUBLE JUMP ENABLED</span>
         </div>
 
         <button className="mobile-jump" onClick={jump}>
           <ArrowUp size={18} /> JUMP
         </button>
+      </section>
+
+      {/* Powerup legend */}
+      <section className="powerup-legend">
+        <div>
+          <Shield size={16} />
+          <span>SHIELD</span>
+          <small>Blocks one hit</small>
+        </div>
+
+        <div>
+          <Magnet size={16} />
+          <span>MAGNET</span>
+          <small>Attracts blue coins</small>
+        </div>
       </section>
 
       {/* Leaderboard */}
@@ -1084,7 +1539,7 @@ export default function App() {
 
       <footer>
         <span>
-          BASE RUSH <b>0.4.0</b>
+          BASE RUSH <b>0.5.0</b>
         </span>
 
         <span>
