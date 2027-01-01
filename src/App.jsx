@@ -1,6 +1,14 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, Play, RotateCcw, Trophy, Zap, Wallet, ChevronDown } from "lucide-react";
+import {
+  ArrowUp,
+  Play,
+  RotateCcw,
+  Trophy,
+  Zap,
+  Wallet,
+  ChevronDown,
+} from "lucide-react";
 
 const W = 720;
 const H = 420;
@@ -14,9 +22,7 @@ function getWalletProviders() {
   const injected = window.ethereum;
   const providers = injected.providers || [injected];
 
-  const unique = [...new Set(providers)];
-
-  return unique
+  return [...new Set(providers)]
     .filter((provider) => provider.isRabby || provider.isMetaMask)
     .map((provider) => ({
       provider,
@@ -30,6 +36,7 @@ export default function App() {
 
   const [status, setStatus] = useState("ready");
   const [score, setScore] = useState(0);
+
   const [best, setBest] = useState(() => {
     try {
       return Number(localStorage.getItem("base-rush-best") || 0);
@@ -46,15 +53,20 @@ export default function App() {
   const [walletMenu, setWalletMenu] = useState(false);
   const [providers, setProviders] = useState([]);
 
+  // Leaderboard state
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [leaderboardError, setLeaderboardError] = useState("");
+
   // Detect available wallets
   useEffect(() => {
-    const detect = () => {
-      setProviders(getWalletProviders());
-    };
+    const detect = () => setProviders(getWalletProviders());
 
     detect();
 
     window.addEventListener("ethereum#initialized", detect);
+
     return () => {
       window.removeEventListener("ethereum#initialized", detect);
     };
@@ -152,8 +164,6 @@ export default function App() {
   };
 
   const disconnectWallet = () => {
-    // This disconnects the app session only.
-    // It does not disconnect the wallet extension itself.
     setWallet("");
     setWalletProvider(null);
     setWalletName("");
@@ -161,9 +171,95 @@ export default function App() {
     setWalletMenu(false);
   };
 
+  // Load leaderboard from Cloudflare Pages Function
+  const loadLeaderboard = useCallback(async () => {
+    setLeaderboardLoading(true);
+    setLeaderboardError("");
+
+    try {
+      const response = await fetch("/api/leaderboard");
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "Could not load leaderboard.");
+      }
+
+      setLeaderboard(data.leaderboard || []);
+    } catch (error) {
+      setLeaderboardError(error.message || "Could not load leaderboard.");
+    } finally {
+      setLeaderboardLoading(false);
+    }
+  }, []);
+
+  // Load leaderboard when the app opens
+  useEffect(() => {
+    loadLeaderboard();
+  }, [loadLeaderboard]);
+
+  // Submit final score and finish the run
+  const finishRun = useCallback(async () => {
+    const game = gameRef.current;
+
+    if (!game || game.finished) return;
+
+    game.finished = true;
+    game.ended = true;
+
+    const finalScore = Math.floor(game.score);
+
+    setScore(finalScore);
+    setStatus("over");
+
+    setBest((old) => {
+      const next = Math.max(old, finalScore);
+
+      try {
+        localStorage.setItem("base-rush-best", String(next));
+      } catch {
+        // Local storage may be unavailable.
+      }
+
+      return next;
+    });
+
+    // Playing does not require a wallet.
+    // Only connected players can submit leaderboard scores.
+    if (!wallet) return;
+
+    try {
+      const response = await fetch("/api/leaderboard", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          wallet,
+          score: finalScore,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "Score submission failed.");
+      }
+
+      await loadLeaderboard();
+    } catch (error) {
+      setLeaderboardError(error.message || "Score submission failed.");
+    }
+  }, [wallet, loadLeaderboard]);
+
+  // Start game
   const start = useCallback(() => {
     gameRef.current = {
-      player: { x: 92, y: H - 82, vy: 0, grounded: true },
+      player: {
+        x: 92,
+        y: H - 82,
+        vy: 0,
+        grounded: true,
+      },
       obstacles: [],
       coins: [],
       particles: [],
@@ -173,6 +269,7 @@ export default function App() {
       spawn: 0,
       coinSpawn: 30,
       ended: false,
+      finished: false,
       lastTime: 0,
     };
 
@@ -180,6 +277,7 @@ export default function App() {
     setStatus("playing");
   }, []);
 
+  // Jump
   const jump = useCallback(() => {
     if (status === "ready" || status === "over") {
       start();
@@ -199,6 +297,7 @@ export default function App() {
     const onKey = (event) => {
       if (["Space", "ArrowUp", "KeyW"].includes(event.code)) {
         event.preventDefault();
+
         if (!event.repeat) jump();
       }
 
@@ -208,6 +307,7 @@ export default function App() {
     };
 
     window.addEventListener("keydown", onKey);
+
     return () => window.removeEventListener("keydown", onKey);
   }, [jump, start, status]);
 
@@ -253,6 +353,7 @@ export default function App() {
       // Ground
       ctx.fillStyle = "#132b50";
       ctx.fillRect(0, H - 40, W, 40);
+
       ctx.fillStyle = "#2d83ff";
       ctx.fillRect(0, H - 42, W, 2);
 
@@ -282,7 +383,8 @@ export default function App() {
             h: height,
           });
 
-          game.spawn = Math.max(48, 92 - game.score / 65) + Math.random() * 35;
+          game.spawn =
+            Math.max(48, 92 - game.score / 65) + Math.random() * 35;
         }
 
         // Spawn coins
@@ -314,52 +416,41 @@ export default function App() {
         const player = game.player;
 
         // Collision detection
+        let collided = false;
+
         for (const obstacle of game.obstacles) {
           if (
             player.x + PLAYER_W - 7 > obstacle.x &&
             player.x + 7 < obstacle.x + obstacle.w &&
             player.y + PLAYER_H - 5 > obstacle.y
           ) {
-            game.ended = true;
-            setStatus("over");
-
-            const finalScore = Math.floor(game.score);
-            setScore(finalScore);
-
-            setBest((old) => {
-              const next = Math.max(old, finalScore);
-
-              try {
-                localStorage.setItem("base-rush-best", String(next));
-              } catch {
-                // Local storage may be unavailable.
-              }
-
-              return next;
-            });
-
+            collided = true;
             break;
           }
         }
 
-        // Collect coins
-        for (const coin of game.coins) {
-          if (
-            !coin.taken &&
-            Math.hypot(
-              player.x + PLAYER_W / 2 - coin.x,
-              player.y + PLAYER_H / 2 - coin.y
-            ) < 27
-          ) {
-            coin.taken = true;
-            game.score += 100;
+        if (collided) {
+          finishRun();
+        } else {
+          // Collect coins
+          for (const coin of game.coins) {
+            if (
+              !coin.taken &&
+              Math.hypot(
+                player.x + PLAYER_W / 2 - coin.x,
+                player.y + PLAYER_H / 2 - coin.y
+              ) < 27
+            ) {
+              coin.taken = true;
+              game.score += 100;
+            }
           }
-        }
 
-        game.score += 0.18;
+          game.score += 0.18;
 
-        if (game.frame % 8 === 0) {
-          setScore(Math.floor(game.score));
+          if (game.frame % 8 === 0) {
+            setScore(Math.floor(game.score));
+          }
         }
       }
 
@@ -400,6 +491,7 @@ export default function App() {
           ctx.fillStyle = "#ff5578";
           ctx.shadowBlur = 14;
           ctx.shadowColor = "#ff3e70";
+
           ctx.fillRect(
             obstacle.x,
             obstacle.y,
@@ -409,6 +501,7 @@ export default function App() {
 
           ctx.shadowBlur = 0;
           ctx.fillStyle = "#ffc0cf";
+
           ctx.fillRect(
             obstacle.x + 5,
             obstacle.y + 6,
@@ -436,6 +529,7 @@ export default function App() {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("B", 109, playerY + 22);
+
       ctx.restore();
 
       // Ready / Game over overlay
@@ -471,7 +565,7 @@ export default function App() {
     raf = requestAnimationFrame(draw);
 
     return () => cancelAnimationFrame(raf);
-  }, [status]);
+  }, [status, finishRun]);
 
   return (
     <main className="page">
@@ -488,9 +582,11 @@ export default function App() {
           {wallet ? (
             <div className="wallet-connected">
               <span className="wallet-indicator" />
+
               <span className="wallet-address">
                 {wallet.slice(0, 6)}...{wallet.slice(-4)}
               </span>
+
               <button
                 className="wallet-disconnect"
                 onClick={disconnectWallet}
@@ -588,11 +684,7 @@ export default function App() {
           <span>SPACE / ↑ TO JUMP</span>
 
           <button
-            onClick={
-              status === "playing"
-                ? () => setStatus("over")
-                : start
-            }
+            onClick={status === "playing" ? finishRun : start}
           >
             {status === "playing" ? (
               <>
@@ -614,12 +706,72 @@ export default function App() {
         </button>
       </section>
 
+      {/* Leaderboard */}
+      <section className="leaderboard-section">
+        <button
+          className="leaderboard-toggle"
+          onClick={() => {
+            setLeaderboardOpen((open) => !open);
+            loadLeaderboard();
+          }}
+        >
+          <Trophy size={17} />
+          {leaderboardOpen ? "HIDE LEADERBOARD" : "VIEW LEADERBOARD"}
+          <ChevronDown size={16} />
+        </button>
+
+        {leaderboardOpen && (
+          <div className="leaderboard-panel">
+            <h2>TOP 50 PLAYERS</h2>
+
+            {!wallet && (
+              <p className="leaderboard-note">
+                Connect your wallet to submit your score.
+              </p>
+            )}
+
+            {leaderboardLoading ? (
+              <p>Loading leaderboard...</p>
+            ) : leaderboardError ? (
+              <p>{leaderboardError}</p>
+            ) : leaderboard.length === 0 ? (
+              <p>No players yet. Be the first to set a record!</p>
+            ) : (
+              <div className="leaderboard-list">
+                {leaderboard.map((player, index) => (
+                  <div
+                    className="leaderboard-row"
+                    key={player.wallet}
+                  >
+                    <span className="leaderboard-rank">
+                      #{index + 1}
+                    </span>
+
+                    <span className="leaderboard-wallet">
+                      {player.wallet.slice(0, 6)}...
+                      {player.wallet.slice(-4)}
+                    </span>
+
+                    <strong>
+                      {Number(player.best_score).toLocaleString()}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
       <footer>
         <span>
-          BASE RUSH <b>0.2.0</b>
+          BASE RUSH <b>0.3.0</b>
         </span>
+
         <span>
-          {wallet ? "WALLET CONNECTED · BASE" : "NO WALLET NEEDED TO PLAY"}
+          {wallet
+            ? "WALLET CONNECTED · BASE"
+            : "NO WALLET NEEDED TO PLAY"}
         </span>
       </footer>
     </main>
