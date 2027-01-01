@@ -402,3 +402,57 @@ button:disabled {
     display: none;
   }
 }
+
+.mobile-game-controls {
+  display: none;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.mobile-game-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 13px 22px;
+  border: 1px solid #388cff;
+  border-radius: 9px;
+  background: #102b55;
+  color: #fff;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mobile-game-controls button:last-child {
+  border-color: #42dfff;
+  color: #42dfff;
+}
+
+.score-rules {
+  width: min(780px, 100%);
+  margin: 18px auto;
+  padding: 14px 18px;
+  border: 1px solid #ffffff18;
+  border-radius: 10px;
+  background: #0c1d38;
+}
+
+.score-rules strong {
+  color: #55c8ff;
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+
+.score-rules p {
+  margin: 7px 0 0;
+  color: #9db5d7;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+@media (max-width: 700px) {
+  .mobile-game-controls {
+    display: flex;
+  }
+}
