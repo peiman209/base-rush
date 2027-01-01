@@ -1,20 +1,8 @@
-
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { BrowserProvider, Contract } from "ethers";
 import {
-  ArrowUp,
-  Play,
-  RotateCcw,
-  Trophy,
-  Zap,
-  Wallet,
-  ChevronDown,
-  Clock,
-  CheckCircle,
-  ExternalLink,
-  Shield,
-  Magnet,
-  Crosshair,
+  ArrowUp, Play, RotateCcw, Trophy, Zap, Wallet, ChevronDown,
+  Clock, CheckCircle, ExternalLink, Shield, Magnet, Crosshair,
 } from "lucide-react";
 
 const W = 720;
@@ -79,6 +67,21 @@ function getDifficulty(score) {
   return Math.min(1, score / 2000);
 }
 
+// Difficulty is now controlled by stage.
+function getMaxEnemies(stage) {
+  if (stage <= 1) return 1;
+  if (stage === 2) return 2;
+  if (stage === 3) return 3;
+  return Math.min(5, 3 + Math.floor((stage - 3) / 2));
+}
+
+function getEnemySpawnDelay(stage) {
+  if (stage <= 1) return 135 + Math.random() * 35;
+  if (stage === 2) return 110 + Math.random() * 30;
+  if (stage === 3) return 90 + Math.random() * 25;
+  return Math.max(55, 85 - stage * 3) + Math.random() * 20;
+}
+
 function overlaps(a, b) {
   return (
     a.x < b.x + b.w &&
@@ -137,11 +140,21 @@ function spawnObstacle(game) {
   const score = game.score;
   const types = ["mine", "bot"];
 
-  if (score >= 250) types.push("fastbot");
-  if (score >= 500) types.push("laser");
-  if (score >= 750) types.push("drone");
-  if (score >= 1200) types.push("armoredDrone");
-  if (score >= 1700) types.push("hunter");
+  if (score >= 500) types.push("fastbot");
+  if (score >= 900) types.push("laser");
+  if (score >= 1200) types.push("drone");
+  if (score >= 1800) types.push("armoredDrone");
+  if (score >= 2500) types.push("hunter");
+
+  // Restrict enemy variety in the first stages.
+  if (game.stage === 1) {
+    types.splice(2);
+  } else if (game.stage === 2) {
+    const allowed = ["mine", "bot", "fastbot", "laser"];
+    const available = types.filter((type) => allowed.includes(type));
+    types.length = 0;
+    types.push(...available);
+  }
 
   const type = types[Math.floor(Math.random() * types.length)];
   const x = W + 30;
@@ -169,7 +182,7 @@ function spawnObstacle(game) {
       h: 40,
       phase: Math.random() * 6,
       hp: type === "fastbot" ? 2 : 1,
-      speedFactor: type === "fastbot" ? 1.65 : 1.15,
+      speedFactor: type === "fastbot" ? 1.4 : 1.05,
     });
   }
 
@@ -199,39 +212,24 @@ function spawnObstacle(game) {
       h: 30,
       phase: Math.random() * 6,
       hp: type === "armoredDrone" ? 3 : type === "hunter" ? 2 : 1,
-      speedFactor: type === "armoredDrone" ? 1.4 : 1.2,
+      speedFactor: type === "armoredDrone" ? 1.3 : 1.1,
     });
   }
 
-  const difficulty = getDifficulty(score);
-
-  game.spawn = Math.max(33, 90 - difficulty * 48 + Math.random() * 25);
-
-  if (score >= 1000 && Math.random() < 0.28) {
-    game.obstacles.push({
-      type: "fastbot",
-      x: x + 135,
-      y: GROUND_Y - 40,
-      w: 38,
-      h: 40,
-      phase: 0,
-      hp: 2,
-      speedFactor: 1.5,
-    });
-  }
+  game.spawn = getEnemySpawnDelay(game.stage);
 }
 
 function getTurretStats(score) {
   if (score < 500) {
-    return { hp: 5, reward: 250, fireRate: 105, bulletSpeed: 4.2 };
+    return { hp: 4, reward: 250, fireRate: 165, bulletSpeed: 3.2 };
   }
   if (score < 1000) {
-    return { hp: 10, reward: 500, fireRate: 85, bulletSpeed: 4.8 };
+    return { hp: 7, reward: 500, fireRate: 135, bulletSpeed: 3.8 };
   }
   if (score < 1600) {
-    return { hp: 15, reward: 750, fireRate: 68, bulletSpeed: 5.4 };
+    return { hp: 12, reward: 750, fireRate: 100, bulletSpeed: 4.5 };
   }
-  return { hp: 20, reward: 1000, fireRate: 52, bulletSpeed: 6 };
+  return { hp: 16, reward: 1000, fireRate: 75, bulletSpeed: 5.2 };
 }
 
 function spawnTurret(game) {
@@ -561,7 +559,6 @@ function drawDrone(ctx, o) {
   ctx.restore();
 }
 
-// Heavy, ugly armored robot turret
 function drawTurret(ctx, turret) {
   if (turret.dead) return;
 
@@ -572,7 +569,6 @@ function drawTurret(ctx, turret) {
 
   ctx.save();
 
-  // Legs
   ctx.fillStyle = "#342c38";
   ctx.strokeStyle = "#8b7788";
   ctx.lineWidth = 2;
@@ -581,12 +577,10 @@ function drawTurret(ctx, turret) {
   ctx.fillRect(x + 35, y + 48 + bob, 14, 14);
   ctx.strokeRect(x + 35, y + 48 + bob, 14, 14);
 
-  // Feet
   ctx.fillStyle = "#63515d";
   ctx.fillRect(x + 5, y + 58 + bob, 22, 5);
   ctx.fillRect(x + 32, y + 58 + bob, 22, 5);
 
-  // Main body
   ctx.shadowBlur = 18;
   ctx.shadowColor = "#ff315d";
   ctx.fillStyle = "#493541";
@@ -598,12 +592,10 @@ function drawTurret(ctx, turret) {
   ctx.fill();
   ctx.stroke();
 
-  // Shoulder armor
   ctx.fillStyle = "#75606b";
   ctx.fillRect(x, y + 22 + bob, 13, 19);
   ctx.fillRect(x + 45, y + 22 + bob, 13, 19);
 
-  // Head
   ctx.fillStyle = "#65515b";
   ctx.strokeStyle = "#c18a9a";
   ctx.beginPath();
@@ -611,25 +603,21 @@ function drawTurret(ctx, turret) {
   ctx.fill();
   ctx.stroke();
 
-  // Eyes
   ctx.shadowBlur = 13;
   ctx.shadowColor = "#ff174f";
   ctx.fillStyle = "#ff174f";
   ctx.fillRect(x + 16, y + 10 + bob, 9, 5);
   ctx.fillRect(x + 34, y + 10 + bob, 9, 5);
 
-  // Mouth
   ctx.shadowBlur = 0;
   ctx.fillStyle = "#1c1118";
   ctx.fillRect(x + 22, y + 19 + bob, 16, 3);
 
-  // Cannon pointing left
   ctx.fillStyle = "#c0a3ae";
   ctx.fillRect(x - 15, y + 31 + bob, 26, 10);
   ctx.fillStyle = "#ff315d";
   ctx.fillRect(x - 17, y + 33 + bob, 5, 6);
 
-  // Chest core
   ctx.shadowBlur = 12;
   ctx.shadowColor = "#ff315d";
   ctx.fillStyle = "#ff315d";
@@ -637,7 +625,6 @@ function drawTurret(ctx, turret) {
   ctx.arc(x + 29, y + 39 + bob, 5, 0, Math.PI * 2);
   ctx.fill();
 
-  // Health bar
   ctx.shadowBlur = 0;
   ctx.fillStyle = "#080d19";
   ctx.fillRect(x + 2, y - 13, 54, 6);
@@ -662,7 +649,6 @@ function drawBoss(ctx, boss) {
 
   ctx.save();
 
-  // Massive legs
   ctx.fillStyle = "#30202b";
   ctx.strokeStyle = "#ff758f";
   ctx.lineWidth = 3;
@@ -671,7 +657,6 @@ function drawBoss(ctx, boss) {
   ctx.fillRect(x + 66, y + 94, 23, 20);
   ctx.strokeRect(x + 66, y + 94, 23, 20);
 
-  // Body
   ctx.shadowBlur = 25;
   ctx.shadowColor = "#ff174f";
   ctx.fillStyle = "#34202b";
@@ -683,7 +668,6 @@ function drawBoss(ctx, boss) {
   ctx.fill();
   ctx.stroke();
 
-  // Head
   ctx.fillStyle = "#59404a";
   ctx.strokeStyle = "#ff758f";
 
@@ -692,7 +676,6 @@ function drawBoss(ctx, boss) {
   ctx.fill();
   ctx.stroke();
 
-  // Horns
   ctx.fillStyle = "#8b5260";
   ctx.beginPath();
   ctx.moveTo(x + 25, y + 8);
@@ -706,19 +689,16 @@ function drawBoss(ctx, boss) {
   ctx.lineTo(x + 72, y + 10);
   ctx.fill();
 
-  // Eyes
   ctx.fillStyle = "#ff174f";
   ctx.shadowBlur = 18;
   ctx.shadowColor = "#ff174f";
   ctx.fillRect(x + 31, y + 16, 15, 7);
   ctx.fillRect(x + 59, y + 16, 15, 7);
 
-  // Mouth
   ctx.shadowBlur = 0;
   ctx.fillStyle = "#160c12";
   ctx.fillRect(x + 39, y + 31, 29, 5);
 
-  // Chest core
   ctx.fillStyle = "#ff315d";
   ctx.shadowBlur = 18;
   ctx.shadowColor = "#ff315d";
@@ -726,7 +706,6 @@ function drawBoss(ctx, boss) {
   ctx.arc(x + 53, y + 64, 13 + pulse, 0, Math.PI * 2);
   ctx.fill();
 
-  // Arms and cannon
   ctx.shadowBlur = 0;
   ctx.fillStyle = "#65414c";
   ctx.strokeStyle = "#ff758f";
@@ -738,7 +717,6 @@ function drawBoss(ctx, boss) {
   ctx.fillStyle = "#ff315d";
   ctx.fillRect(x - 15, y + 53, 27, 13);
 
-  // Health bar
   ctx.shadowBlur = 0;
   ctx.fillStyle = "#080d19";
   ctx.fillRect(x + 10, y - 27, 90, 9);
@@ -887,7 +865,6 @@ export default function App() {
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardError, setLeaderboardError] = useState("");
 
-  // Wallet detection
   useEffect(() => {
     const detect = () => setProviders(getWalletProviders());
 
@@ -904,7 +881,6 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Read check-in status
   const refreshCheckInStatus = useCallback(
     async (account = wallet, selectedProvider = walletProvider) => {
       if (!account || !selectedProvider) {
@@ -957,7 +933,6 @@ export default function App() {
     [wallet, walletProvider]
   );
 
-  // Wallet events
   useEffect(() => {
     if (!walletProvider) return;
 
@@ -999,7 +974,6 @@ export default function App() {
     }
   }, [wallet, walletProvider, refreshCheckInStatus]);
 
-  // Connect wallet
   const connectWallet = async (selected) => {
     try {
       setWalletError("");
@@ -1072,7 +1046,6 @@ export default function App() {
     setPendingTx("");
   };
 
-  // Leaderboard
   const loadLeaderboard = useCallback(async () => {
     setLeaderboardLoading(true);
     setLeaderboardError("");
@@ -1097,7 +1070,6 @@ export default function App() {
     loadLeaderboard();
   }, [loadLeaderboard]);
 
-  // Finish game and submit score
   const finishRun = useCallback(async () => {
     const game = gameRef.current;
 
@@ -1150,7 +1122,6 @@ export default function App() {
     setStatus("playing");
   }, []);
 
-  // Daily check-in gate
   const handleStart = useCallback(async () => {
     if (status === "playing" || startingRef.current) return;
 
@@ -1228,7 +1199,6 @@ export default function App() {
     startGame,
   ]);
 
-  // Double jump
   const jump = useCallback(() => {
     if (status === "ready" || status === "over") {
       handleStart();
@@ -1245,7 +1215,6 @@ export default function App() {
     }
   }, [status, handleStart]);
 
-  // Shooting
   const shoot = useCallback((event) => {
     if (event) event.preventDefault();
 
@@ -1267,7 +1236,6 @@ export default function App() {
     });
   }, [status]);
 
-  // Keyboard
   useEffect(() => {
     const onKey = (event) => {
       if (["Space", "ArrowUp", "KeyW"].includes(event.code)) {
@@ -1285,7 +1253,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [jump, shoot]);
 
-  // Prevent right-click menu
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -1361,10 +1328,24 @@ export default function App() {
           player.shield = false;
         }
 
-        // Spawn obstacles
+        // Spawn obstacles with a shared enemy/turret limit.
         game.spawn -= delta;
 
-        if (game.spawn <= 0) {
+        const activeObstacles = game.obstacles.filter(
+          (enemy) => enemy.x + enemy.w > 0 && enemy.w > 0
+        ).length;
+
+        const activeTurrets = game.turrets.filter(
+          (turret) => !turret.dead
+        ).length;
+
+        const maxEnemies = getMaxEnemies(game.stage);
+
+        if (
+          game.spawn <= 0 &&
+          activeObstacles + activeTurrets < maxEnemies &&
+          !game.boss
+        ) {
           spawnObstacle(game);
         }
 
@@ -1381,13 +1362,29 @@ export default function App() {
           spawnPowerUp(game);
         }
 
-        // Turrets stop spawning while boss is active
+        // Turrets stop spawning while boss is active.
         game.turretSpawn -= delta;
 
-        if (game.turretSpawn <= 0 && !game.boss) {
+        const currentEnemies =
+          game.obstacles.filter(
+            (enemy) => enemy.x + enemy.w > 0 && enemy.w > 0
+          ).length +
+          game.turrets.filter((turret) => !turret.dead).length;
+
+        if (
+          game.turretSpawn <= 0 &&
+          !game.boss &&
+          currentEnemies < getMaxEnemies(game.stage)
+        ) {
           spawnTurret(game);
-          const difficulty = getDifficulty(game.score);
-          game.turretSpawn = 460 - difficulty * 190 + Math.random() * 90;
+
+          if (game.stage === 1) {
+            game.turretSpawn = 750 + Math.random() * 200;
+          } else if (game.stage === 2) {
+            game.turretSpawn = 600 + Math.random() * 150;
+          } else {
+            game.turretSpawn = 460 + Math.random() * 120;
+          }
         }
 
         // Existing enemies movement
@@ -1408,7 +1405,6 @@ export default function App() {
           }
         });
 
-        // Move coins and powerups
         game.coins.forEach((coin) => {
           coin.x -= speed;
           coin.spin += 0.12 * delta;
@@ -1483,7 +1479,6 @@ export default function App() {
           if (boss.fireTimer <= 0 && boss.x <= boss.targetX + 2) {
             const centerY = boss.y + boss.h / 2;
 
-            // Boss fires a spread of three bullets
             [-0.28, 0, 0.28].forEach((angle) => {
               game.enemyBullets.push({
                 x: boss.x,
@@ -1658,7 +1653,6 @@ export default function App() {
           }
         }
 
-        // Remove used player bullets
         game.bullets = game.bullets.filter(
           (bullet) => !bullet.hit && bullet.x < W + 30
         );
