@@ -1,0 +1,18 @@
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap');
+:root{font-family:'Space Grotesk',system-ui,sans-serif;color:#f5f8ff;background:#050d1c;font-synthesis:none}
+*{box-sizing:border-box}body{margin:0;min-width:320px;background:radial-gradient(ellipse at 50% 0%,#102b58 0%,#07152d 42%,#050d1c 78%)}
+.page{max-width:1040px;margin:auto;padding:26px 28px 30px;min-height:100vh}
+.topbar{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #ffffff16;padding:4px 0 22px}
+.brand{font-weight:700;letter-spacing:2px;color:#fff;text-decoration:none;font-size:15px;display:flex;gap:10px;align-items:center}
+.base-mark{display:grid;place-items:center;width:27px;height:27px;border-radius:50%;background:#286fe8;color:white;font-size:26px;line-height:10px;font-weight:700}
+.network{font-size:10px;letter-spacing:1.6px;color:#8ca9d4;display:flex;align-items:center;gap:8px}.network i{width:7px;height:7px;background:#3d9bff;border-radius:50%;box-shadow:0 0 12px #3d9bff}
+.hero{text-align:center;padding:44px 0 28px}.eyebrow{display:flex;justify-content:center;align-items:center;gap:7px;color:#6daeff;font-size:10px;letter-spacing:2px;font-weight:700}
+h1{font-size:clamp(38px,7vw,68px);letter-spacing:-3px;margin:10px 0 2px;font-weight:700}h1 em{font-style:normal;color:#4b98ff} .hero p{color:#93a9ca;margin:8px 0 0;font-size:15px}
+.game-shell{max-width:780px;margin:0 auto;border:1px solid #ffffff1b;border-radius:18px;padding:13px;background:linear-gradient(145deg,#10264a,#08152c);box-shadow:0 24px 80px #0008,0 0 40px #1769d51a}
+.stats{display:flex;justify-content:space-between;padding:8px 12px 13px}.stats div{display:flex;flex-direction:column;gap:3px}.stats small{font-size:9px;letter-spacing:1.5px;color:#7796c2}.stats strong{font-size:22px;font-variant-numeric:tabular-nums}.stats .best{flex-direction:row;align-items:center;gap:9px;color:#8fc0ff}.best span{display:flex;flex-direction:column;gap:3px}
+canvas{display:block;width:100%;height:auto;border-radius:10px;touch-action:manipulation;cursor:pointer}
+.controls{display:flex;align-items:center;justify-content:space-between;padding:13px 5px 3px;color:#7895bd;font-size:9px;letter-spacing:1.2px;font-weight:600}
+button{border:0;border-radius:9px;background:#2878ef;color:#fff;padding:11px 17px;font:700 11px 'Space Grotesk';letter-spacing:.7px;display:flex;align-items:center;gap:8px;cursor:pointer;box-shadow:0 5px 20px #1769d544}
+button:hover{background:#438fff;transform:translateY(-1px)}.mobile-jump{display:none;width:100%;justify-content:center;margin-top:12px}
+footer{max-width:780px;margin:20px auto 0;display:flex;justify-content:space-between;color:#557198;font-size:9px;letter-spacing:1.2px}footer b{color:#8ab9f7;font-weight:500;margin-left:6px}
+@media(max-width:600px){.page{padding:18px 13px}.hero{padding:36px 0 22px}h1{letter-spacing:-2px}.controls>span{display:none}.controls{justify-content:center}.mobile-jump{display:flex}.game-shell{padding:9px}.stats{padding:7px 5px 12px}footer{font-size:8px}}
